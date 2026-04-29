@@ -85,6 +85,18 @@ transform = "none"
 verify = false
 
 # ----------------------------------------------------------------------------
+# CAD macros that don't have a clean BoC Valet feed.
+# ca_indprod is intentionally absent: StatCan retired its monthly IP series
+# (replaced by monthly GDP-by-industry, which BoC Valet doesn't redistribute);
+# FRED's CANPROINDMISMEI lags ~2 years. Treat as a known v1 gap.
+# ----------------------------------------------------------------------------
+
+[fred.ca_unemployment]
+series_id = "LRUNTTTTCAM156S"
+transform = "none"
+verify = false
+
+# ----------------------------------------------------------------------------
 # ECB SDMX. URL pattern: https://data-api.ecb.europa.eu/service/data/{flow}/{key}
 # ----------------------------------------------------------------------------
 
@@ -150,4 +162,52 @@ verify = false
 flow = "YC"
 key = "B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y"
 transform = "monthly_mean"
+verify = false
+
+# ----------------------------------------------------------------------------
+# Bank of Canada Valet. URL pattern:
+#   https://www.bankofcanada.ca/valet/observations/{series_id}/json
+# Keyless. Returns JSON with observations: [{d: "YYYY-MM-DD", <sid>: {v: "..."}}].
+# Series with months stamped on the 1st are converted to month-end.
+# ----------------------------------------------------------------------------
+
+[boc.ca_policy_rate]
+# Overnight rate target. Step function — published only on rate-decision dates,
+# so ffill daily then take month-end (mirrors ECB DFR handling).
+series_id = "V39079"
+transform = "monthly_last_ffill"
+verify = false
+
+[boc.ca_cpi_yoy]
+# Total CPI level (StatCan, redistributed via Valet). YoY computed in code.
+series_id = "V41690973"
+transform = "yoy_pct"
+verify = false
+
+[boc.ca_m2]
+# M2 (gross), seasonally adjusted. Monthly, already at month-start dates.
+series_id = "V41552796"
+transform = "none"
+verify = false
+
+[boc.ca_2y]
+series_id = "BD.CDN.2YR.DQ.YLD"
+transform = "monthly_mean"
+verify = false
+
+[boc.ca_5y]
+series_id = "BD.CDN.5YR.DQ.YLD"
+transform = "monthly_mean"
+verify = false
+
+[boc.ca_10y]
+series_id = "BD.CDN.10YR.DQ.YLD"
+transform = "monthly_mean"
+verify = false
+
+[boc.bcpi]
+# Bank of Canada Commodity Price Index (Total). Cross-currency series —
+# canonical commodity benchmark for CAD modeling.
+series_id = "M.BCPI"
+transform = "none"
 verify = false
