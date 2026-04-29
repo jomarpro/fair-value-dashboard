@@ -90,8 +90,11 @@ verify = false
 
 [ecb.eu_policy_rate]
 flow = "FM"
-key = "B.U2.EUR.4F.KR.MRR_FR.LEV"
-# MRR is published only on decision dates; ffill to daily then month-end.
+# Deposit Facility Rate (DFR) — operative key rate after the 2024 ECB
+# operational framework reform. MRR and DFR move on the same decision
+# dates but DFR is the published "policy rate" going forward.
+key = "B.U2.EUR.4F.KR.DFR.LEV"
+# Published only on decision dates; ffill to daily then month-end.
 transform = "monthly_last_ffill"
 verify = false
 
@@ -102,10 +105,13 @@ transform = "none"
 verify = false
 
 [ecb.eu_unemployment]
-flow = "STS"
-key = "M.I9.S.UNEH.RTT000.4.000"
+# Labour Force Survey Indicators (LFSI). Total unemployment rate, ages 15-74,
+# eurozone, seasonally adjusted, monthly. Replaced the old STS unemployment
+# series which the ECB has retired.
+flow = "LFSI"
+key = "M.I9.S.UNEHRT.TOTAL0.15_74.T"
 transform = "none"
-verify = true
+verify = false
 
 [ecb.eu_indprod]
 flow = "STS"

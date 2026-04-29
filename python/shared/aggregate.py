@@ -14,7 +14,13 @@ def to_monthly(s: pd.Series, how: str) -> pd.Series:
     if how == "last_ffill":
         # For step-function series (policy rates published only on decision
         # dates): forward-fill to daily, then take the month-end value.
-        return s.resample("D").ffill().resample("ME").last().dropna()
+        # Extend the daily horizon to today so the rate is carried forward
+        # past the last decision date — otherwise resample("D") truncates
+        # at the final observation and recent months disappear.
+        end = max(s.index[-1], pd.Timestamp.today().normalize())
+        daily_index = pd.date_range(s.index[0], end, freq="D")
+        daily = s.reindex(daily_index).ffill()
+        return daily.resample("ME").last().dropna()
     raise ValueError(f"unknown aggregation: {how!r}")
 
 
