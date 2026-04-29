@@ -4,13 +4,17 @@ import pandas as pd
 
 
 def to_monthly(s: pd.Series, how: str) -> pd.Series:
-    s = s.dropna()
+    s = s.dropna().sort_index()
     if not isinstance(s.index, pd.DatetimeIndex):
         s.index = pd.to_datetime(s.index)
     if how == "mean":
         return s.resample("ME").mean().dropna()
     if how == "last":
         return s.resample("ME").last().dropna()
+    if how == "last_ffill":
+        # For step-function series (policy rates published only on decision
+        # dates): forward-fill to daily, then take the month-end value.
+        return s.resample("D").ffill().resample("ME").last().dropna()
     raise ValueError(f"unknown aggregation: {how!r}")
 
 

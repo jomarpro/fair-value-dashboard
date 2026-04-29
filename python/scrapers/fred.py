@@ -9,11 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import psycopg
 from fredapi import Fred
 
 from shared.aggregate import to_monthly, to_month_end_index
-from shared.db import get_conn
+from shared.db import get_conn, upsert_macro_indicators
 from shared.scraper_runs import scraper_run
 
 logger = logging.getLogger("scraper.fred")
@@ -44,23 +43,6 @@ def fetch_and_transform(fred: Fred, indicator_id: str, spec: dict[str, Any]) -> 
     raise ValueError(f"unknown transform {transform!r} for {indicator_id}")
 
 
-def upsert(conn: psycopg.Connection, indicator_id: str, s: pd.Series) -> int:
-    rows = [(indicator_id, ts.date(), float(v), "fred") for ts, v in s.items()]
-    if not rows:
-        return 0
-    with conn.cursor() as cur:
-        cur.executemany(
-            "INSERT INTO macro_indicators (indicator_id, observation_date, value, source) "
-            "VALUES (%s, %s, %s, %s) "
-            "ON CONFLICT (indicator_id, observation_date) "
-            "DO UPDATE SET value = EXCLUDED.value, "
-            "              source = EXCLUDED.source, "
-            "              ingested_at = now()",
-            rows,
-        )
-    return len(rows)
-
-
 def main(only: list[str] | None = None) -> int:
     api_key = os.environ["FRED_API_KEY"]
     fred = Fred(api_key=api_key)
@@ -75,7 +57,7 @@ def main(only: list[str] | None = None) -> int:
             for indicator_id, spec in catalog.items():
                 logger.info("fetching %s (%s)", indicator_id, spec["series_id"])
                 series = fetch_and_transform(fred, indicator_id, spec)
-                n = upsert(conn, indicator_id, series)
+                n = upsert_macro_indicators(conn, indicator_id, "fred", series)
                 conn.commit()
                 logger.info("  upserted %d rows", n)
                 total += n
