@@ -3,6 +3,8 @@
 -- Initial schema for the FX fair-value dashboard.
 -- ============================================================================
 
+BEGIN;
+
 -- Reference: which currency pairs we cover.
 CREATE TABLE fx_pairs (
   pair         TEXT PRIMARY KEY,                  -- e.g. 'EURUSD'
@@ -100,9 +102,9 @@ CREATE TABLE analysis_cache (
   PRIMARY KEY (user_id, inputs_hash)
 );
 
--- Partial index keeps lookups fast as the table grows.
-CREATE INDEX idx_cache_active ON analysis_cache (user_id, inputs_hash)
-  WHERE expires_at > now();
+-- The PK on (user_id, inputs_hash) already covers point lookups. A partial
+-- index with `WHERE expires_at > now()` is rejected by Postgres because
+-- `now()` is STABLE, not IMMUTABLE. Stale rows are swept by pg_cron instead.
 
 -- ----------------------------------------------------------------------------
 -- Live FX quotes for dashboard freshness (NEVER used as a model input)
@@ -211,3 +213,5 @@ INSERT INTO indicators (indicator_id, display_name, category, source, unit, freq
   ('reer_chf',        'BIS Real Effective Exchange Rate CHF','reer',         'fred', 'index', 'monthly'),
   ('reer_cad',        'BIS Real Effective Exchange Rate CAD','reer',         'fred', 'index', 'monthly'),
   ('reer_sek',        'BIS Real Effective Exchange Rate SEK','reer',         'fred', 'index', 'monthly');
+
+COMMIT;
