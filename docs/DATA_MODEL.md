@@ -157,9 +157,9 @@ CREATE TABLE analysis_cache (
   PRIMARY KEY (user_id, inputs_hash)
 );
 
-CREATE INDEX idx_cache_active
-  ON analysis_cache (user_id, inputs_hash)
-  WHERE expires_at > now();
+-- The PK on (user_id, inputs_hash) already covers point lookups.
+-- A `WHERE expires_at > now()` partial index is rejected by Postgres
+-- because now() is STABLE, not IMMUTABLE — sweep stale rows instead.
 ```
 
 Sweep nightly via `pg_cron`:

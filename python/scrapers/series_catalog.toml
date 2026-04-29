@@ -1,0 +1,85 @@
+# Series IDs per data source. Each entry maps an indicator_id (matching the
+# `indicators` reference table seeded by 0001_init.sql) to the upstream series.
+#
+# transform: how to project the upstream series onto our monthly cadence.
+#   - "none"          — already monthly, force month-end index
+#   - "monthly_mean"  — daily series, average within each month
+#   - "yoy_pct"       — monthly level series, compute 12-month % change
+#
+# verify = true means: confirm the series shape on first scrape and re-check
+# this entry before relying on it in production.
+
+[fred.us_policy_rate]
+series_id = "FEDFUNDS"
+transform = "none"
+verify = false
+
+[fred.us_cpi_yoy]
+series_id = "CPIAUCSL"
+transform = "yoy_pct"
+verify = false
+
+[fred.us_unemployment]
+series_id = "UNRATE"
+transform = "none"
+verify = false
+
+[fred.us_indprod]
+series_id = "INDPRO"
+transform = "none"
+verify = false
+
+[fred.us_m2]
+series_id = "M2SL"
+transform = "none"
+verify = false
+
+[fred.us_2y]
+series_id = "DGS2"
+transform = "monthly_mean"
+verify = false
+
+[fred.us_5y]
+series_id = "DGS5"
+transform = "monthly_mean"
+verify = false
+
+[fred.us_10y]
+series_id = "DGS10"
+transform = "monthly_mean"
+verify = false
+
+[fred.wti_oil]
+series_id = "DCOILWTICO"
+transform = "monthly_mean"
+verify = false
+
+[fred.vix]
+series_id = "VIXCLS"
+transform = "monthly_mean"
+verify = false
+
+[fred.reer_usd]
+series_id = "RBUSBIS"
+transform = "none"
+verify = false
+
+[fred.reer_eur]
+series_id = "RBXMBIS"
+transform = "none"
+verify = true
+
+[fred.reer_chf]
+series_id = "RBCHBIS"
+transform = "none"
+verify = false
+
+[fred.reer_cad]
+series_id = "RBCABIS"
+transform = "none"
+verify = false
+
+[fred.reer_sek]
+series_id = "RBSEBIS"
+transform = "none"
+verify = false
