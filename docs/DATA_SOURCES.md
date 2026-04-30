@@ -6,15 +6,17 @@
 
 ### Currency universe
 
-Five currencies: **USD, EUR, CHF, CAD, SEK**.
+Four currencies in v1: **USD, EUR, CAD, SEK**.
 
-Pairs: every unordered combination → 10 pairs.
+Pairs: every unordered combination → 6 pairs.
 
 ```
-EURUSD  USDCHF  USDCAD  USDSEK
-EURCHF  EURCAD  EURSEK
-CHFCAD  CHFSEK  CADSEK
+EURUSD  USDCAD  USDSEK
+EURCAD  EURSEK
+CADSEK
 ```
+
+**CHF deferred for v1.** Switzerland was originally in scope (5 currencies, 10 pairs) but its macro data is unusually hard to source cleanly: SECO publishes monthly unemployment only via a non-API portal, BFS industrial production is quarterly with an 18-month FRED lag, and the SNB data portal blocks burst probing. Rather than ship a CHF model with stale or missing regressors we removed CHF from the seed in `db/migrations/0002_defer_chf_v1.sql` — the SNB scraper (`python/scrapers/snb.py`) and the CHF row table below are kept as-is so reinstating CHF is purely mechanical when its data gaps are fixed.
 
 Stored once per pair using the `base/quote` convention (e.g., `EURUSD`: base = EUR, quote = USD, so the value tells you "USD per EUR").
 

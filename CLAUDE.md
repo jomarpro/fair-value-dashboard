@@ -7,7 +7,7 @@
 **FX Fair-Value Dashboard** — an interactive web dashboard that computes fair-value models for major currency pairs.
 
 Users select:
-- Currency pair (one of the 10 pairs over the {USD, EUR, CHF, CAD, SEK} universe)
+- Currency pair (one of the 6 pairs over the {USD, EUR, CAD, SEK} universe — CHF deferred for v1, see `docs/DATA_SOURCES.md`)
 - Independent variables / regressors (interest-rate differentials, CPI, equity returns, oil, vol indices, ...)
 - Time frequency (monthly only in v1; the schema is forward-compatible with daily/weekly/quarterly)
 - Fit window length and forecast horizon
@@ -19,7 +19,7 @@ Audience: small (≤10 users initially), but the design is meant to scale to a p
 
 ## Scope (locked in)
 
-- **Currencies:** USD, EUR, CHF, CAD, SEK only (5 currencies → 10 pairs).
+- **Currencies:** USD, EUR, CAD, SEK only (4 currencies → 6 pairs). CHF was in scope but is deferred for v1 — Switzerland's macro stack (SECO unemployment, BFS industrial production) doesn't expose clean APIs and FRED's mirrors lag 12–18 months. The catalog and seed are forward-compatible: re-adding CHF is mechanical (see `db/migrations/0002_defer_chf_v1.sql` for the restoration recipe).
 - **Modeling frequency:** monthly. Daily series are aggregated to month-end before insert.
 - **Variables ingested per currency:** policy rate, headline CPI YoY, unemployment, industrial production, M2 (or equivalent broad money), 2Y/5Y/10Y bond yields.
 - **Cross-currency series:** WTI oil, VIX, BCPI (Bank of Canada Commodity Price Index), BIS REER per currency.

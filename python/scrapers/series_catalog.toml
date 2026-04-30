@@ -69,10 +69,12 @@ series_id = "RBXMBIS"
 transform = "none"
 verify = true
 
-[fred.reer_chf]
-series_id = "RBCHBIS"
-transform = "none"
-verify = false
+# [fred.reer_chf]
+# Disabled: CHF deferred for v1 (see 0002_defer_chf_v1.sql).
+# Uncomment (and re-add the indicator row) when CHF is restored.
+# series_id = "RBCHBIS"
+# transform = "none"
+# verify = false
 
 [fred.reer_cad]
 series_id = "RBCABIS"
@@ -211,3 +213,63 @@ verify = false
 series_id = "M.BCPI"
 transform = "none"
 verify = false
+
+# ----------------------------------------------------------------------------
+# Swiss National Bank data portal. URL pattern:
+#   https://data.snb.ch/api/cube/{cube_id}/data/csv/en
+# Keyless. CSV header is two metadata lines + a blank line, then "Date";"D0"
+# (or "Date";"D0";"D1");"Value". Each cube can have 1 or 2 dimensions; the
+# scraper filters on `filter = {Dn = "<code>"}`.
+#
+# DEFERRED FOR v1 — CHF dropped (see 0002_defer_chf_v1.sql). Sections are
+# scoped under [snb_deferred.*] so snb.py reads an empty `data["snb"]` table
+# and exits clean. When CHF is restored, rename `snb_deferred` → `snb`.
+#
+# CHF unemployment and industrial production are intentionally absent even
+# under restoration: SECO (unemployment) and BFS (IP) don't have clean APIs
+# we can hit, and FRED's OECD-MEI mirrors lag 12-18 months.
+# ----------------------------------------------------------------------------
+
+[snb_deferred.ch_policy_rate]
+# SNB Leitzins ("LZ"). Step function — published only on rate-decision dates,
+# so ffill daily then take month-end (mirrors ECB DFR / BoC overnight target).
+cube_id = "snboffzisa"
+filter = {D0 = "LZ"}
+transform = "monthly_last_ffill"
+verify = true
+
+[snb_deferred.ch_cpi_yoy]
+# Swiss CPI YoY %. plkopr publishes both LD2010100 (level, 2020=100) and
+# VVP (Veränderung gegenüber Vorjahresperiode, already YoY %). Take VVP
+# directly — sourcing from SNB rather than FRED because FRED's OECD-MEI
+# mirror for CHF lags ~12 months while plkopr is current.
+cube_id = "plkopr"
+filter = {D0 = "VVP"}
+transform = "none"
+verify = true
+
+[snb_deferred.ch_m2]
+# Monetary aggregate M2 — level (D0=B for "Bestand"), aggregate code D1=M2.
+cube_id = "snbmonagg"
+filter = {D0 = "B", D1 = "M2"}
+transform = "none"
+verify = true
+
+[snb_deferred.ch_2y]
+# Spot interest rates on Swiss Confederation bond issues. D0=CHF, D1={N}J.
+cube_id = "rendeiduebd"
+filter = {D0 = "CHF", D1 = "2J"}
+transform = "monthly_mean"
+verify = true
+
+[snb_deferred.ch_5y]
+cube_id = "rendeiduebd"
+filter = {D0 = "CHF", D1 = "5J"}
+transform = "monthly_mean"
+verify = true
+
+[snb_deferred.ch_10y]
+cube_id = "rendeiduebd"
+filter = {D0 = "CHF", D1 = "10J"}
+transform = "monthly_mean"
+verify = true

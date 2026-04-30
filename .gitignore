@@ -54,3 +54,6 @@ yarn-error.log*
 # Misc
 .cache/
 tmp/
+
+# Claude Code local settings (per-user)
+.claude/
