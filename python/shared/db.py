@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -35,6 +36,28 @@ def upsert_macro_indicators(
             "DO UPDATE SET value = EXCLUDED.value, "
             "              source = EXCLUDED.source, "
             "              ingested_at = now()",
+            rows,
+        )
+    return len(rows)
+
+
+def upsert_live_fx_quotes(
+    conn: psycopg.Connection,
+    quotes: list[tuple[str, datetime, float]],
+    source: str,
+) -> int:
+    # quotes: [(pair, quoted_at, rate), ...]. Reuses the (pair, quoted_at)
+    # primary key — same date+time combo idempotently overwrites.
+    if not quotes:
+        return 0
+    rows = [(p, ts, float(r), source) for p, ts, r in quotes]
+    with conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO live_fx_quotes (pair, quoted_at, rate, source) "
+            "VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (pair, quoted_at) "
+            "DO UPDATE SET rate = EXCLUDED.rate, "
+            "              source = EXCLUDED.source",
             rows,
         )
     return len(rows)
