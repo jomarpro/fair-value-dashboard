@@ -1,0 +1,50 @@
+name: scrape-macros
+
+# Pulls macro indicators (FRED, ECB, BoC, Riksbank) into Supabase every 8 hours.
+# Per CLAUDE.md the modeling cadence is monthly, so 8h is excess freshness for
+# modeling data — but it costs nothing on the free runner and gives us an
+# 8-hour-fresh `scraper_runs` heartbeat for observability.
+on:
+  schedule:
+    - cron: "0 */8 * * *"
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: "Space-separated subset of sources to run (default: all)"
+        required: false
+        default: "fred ecb boc riksbank"
+
+concurrency:
+  group: scrape-macros
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: python
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Sync deps
+        run: uv sync --frozen
+
+      - name: Run scrapers
+        run: |
+          set -euo pipefail
+          sources="${{ github.event.inputs.sources || 'fred ecb boc riksbank' }}"
+          for src in $sources; do
+            echo "::group::scrapers.$src"
+            uv run python -m scrapers.$src
+            echo "::endgroup::"
+          done

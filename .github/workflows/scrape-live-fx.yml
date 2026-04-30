@@ -1,0 +1,37 @@
+name: scrape-live-fx
+
+# Pulls Frankfurter reference rates into live_fx_quotes hourly on weekdays.
+# Live FX is dashboard freshness only — never a model input. Frankfurter
+# wraps ECB rates which fix once a day on business days, so weekend runs
+# would only re-stamp Friday's rate; we skip them.
+on:
+  schedule:
+    - cron: "0 * * * 1-5"
+  workflow_dispatch:
+
+concurrency:
+  group: scrape-live-fx
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: python
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Sync deps
+        run: uv sync --frozen
+
+      - name: Run live_fx scraper
+        run: uv run python -m scrapers.live_fx
