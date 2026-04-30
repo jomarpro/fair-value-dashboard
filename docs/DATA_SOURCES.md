@@ -151,6 +151,15 @@ Riksbank SWEA API: `api.riksbank.se/swea/v1/`. JSON, no key required. Pattern:
 > the CHF series. Restore by adding an SCB PXWeb scraper hitting FM5001;
 > see `db/migrations/0003_defer_se_m2_v1.sql` for the inverse migration recipe.
 
+> **Known issue: se_cpi_yoy and se_indprod are stale.** The OECD-MEI mirrors
+> currently in use lag ~25-28 months as of 2026-04 (last obs 2024-03 and
+> 2023-12 respectively). The Riksbank/repo/yields are fresh; only these two
+> regressors are blocked. **Fix path**: switch both to ECB SDMX. The HICP
+> dataflow has `M.SE.N.000000.4D0.ANR` for Swedish HICP YoY %, and the STBS
+> dataflow has `M.SE.Y.PROD.NS0010.4D0.N.IX` for Swedish IP — both Eurostat
+> mirrors published with a ~1-2 month lag. ecb.py already handles these
+> dataflow shapes; only catalog edits required.
+
 ### Cross-currency
 
 | Variable | Source | Series |
