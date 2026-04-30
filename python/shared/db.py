@@ -41,6 +41,30 @@ def upsert_macro_indicators(
     return len(rows)
 
 
+def upsert_prices(
+    conn: psycopg.Connection,
+    pair: str,
+    source: str,
+    series: pd.Series,
+) -> int:
+    # Reference rates only carry close_px — open/high/low stay NULL until we
+    # add a tick or OHLC source.
+    rows = [(pair, ts.date(), float(v), source) for ts, v in series.items()]
+    if not rows:
+        return 0
+    with conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO prices (pair, trade_date, close_px, source) "
+            "VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (pair, trade_date) "
+            "DO UPDATE SET close_px = EXCLUDED.close_px, "
+            "              source = EXCLUDED.source, "
+            "              ingested_at = now()",
+            rows,
+        )
+    return len(rows)
+
+
 def upsert_live_fx_quotes(
     conn: psycopg.Connection,
     quotes: list[tuple[str, datetime, float]],

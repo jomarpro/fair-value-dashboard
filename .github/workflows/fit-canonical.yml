@@ -1,0 +1,36 @@
+name: fit-canonical
+
+# Fit the canonical OLS spec(s) and persist to fx_fair_value_fits.
+# Manual + nightly schedule so canonical specs stay fresh as new data lands.
+# User-driven specs are fit on-demand by the FastAPI service (phase 5).
+on:
+  schedule:
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fit-canonical
+  cancel-in-progress: false
+
+jobs:
+  fit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: python
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Sync deps
+        run: uv sync --frozen
+
+      - name: Run canonical fit
+        run: uv run python -m ml.run_canonical

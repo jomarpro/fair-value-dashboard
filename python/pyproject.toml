@@ -10,6 +10,8 @@ dependencies = [
     "python-dotenv>=1.0",
     "pandas>=2.2",
     "fredapi>=0.5",
+    "statsmodels>=0.14.6",
+    "scikit-learn>=1.8.0",
 ]
 
 [dependency-groups]

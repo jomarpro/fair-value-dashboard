@@ -12,7 +12,7 @@ on:
       sources:
         description: "Space-separated subset of sources to run (default: all)"
         required: false
-        default: "fred ecb boc riksbank"
+        default: "fred ecb boc riksbank fx_prices"
 
 concurrency:
   group: scrape-macros
@@ -42,7 +42,7 @@ jobs:
       - name: Run scrapers
         run: |
           set -euo pipefail
-          sources="${{ github.event.inputs.sources || 'fred ecb boc riksbank' }}"
+          sources="${{ github.event.inputs.sources || 'fred ecb boc riksbank fx_prices' }}"
           for src in $sources; do
             echo "::group::scrapers.$src"
             uv run python -m scrapers.$src
