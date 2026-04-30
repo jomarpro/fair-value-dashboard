@@ -46,7 +46,7 @@ Every row written carries the `source` column so origin is queryable later.
 | CPI (headline, YoY) | FRED (BLS via Fed) | ECB | FRED ¹ | BoC Valet | FRED ² |
 | Unemployment | FRED (BLS via Fed) | ECB | FRED ¹ | FRED ³ | FRED ² |
 | Industrial production | FRED (Fed) | ECB | FRED ¹ | FRED / BoC ³ | FRED ² |
-| M2 / broad money | FRED (Fed) | ECB | SNB | BoC Valet | Riksbank |
+| M2 / broad money | FRED (Fed) | ECB | SNB | BoC Valet | — (deferred) |
 | 2Y / 5Y / 10Y bond yields | FRED (Fed) | ECB yield curve | SNB | BoC Valet | Riksbank |
 
 ¹ SNB's data portal does not host these — they live at BFS / SECO without a clean API. FRED is the right primary source for non-monetary CHF macros.
@@ -133,14 +133,23 @@ BoC Valet returns clean JSON. Doc: `https://www.bankofcanada.ca/valet/docs`.
 
 | Variable | Source | Series |
 |---|---|---|
-| Policy rate (repo) | Riksbank | SECIRSTI series in SWEA — verify |
+| Policy rate (repo) | Riksbank | `SECBREPOEFF` (effective repo) |
 | CPI | FRED | `CPALTT01SEM657N` (YoY %) |
 | Unemployment | FRED | `LRHUTTTTSEM156S` |
 | Industrial production | FRED | `SWEPROINDMISMEI` |
-| M2 | Riksbank | Verify in SWEA |
-| 2Y / 5Y / 10Y bond yields | Riksbank | SECMB series in SWEA — verify exact codes |
+| M2 | — | **Deferred for v1** (see note below) |
+| 2Y / 5Y / 10Y bond yields | Riksbank | `SEGVB2YC`, `SEGVB5YC`, `SEGVB10YC` |
 
-Riksbank SWEA API: `api.riksbank.se/swea/v1/`. JSON, no key required.
+Riksbank SWEA API: `api.riksbank.se/swea/v1/`. JSON, no key required. Pattern:
+`/Observations/{series_id}/{from}/{to}` returns `[{date, value}]` ascending.
+
+> **se_m2 deferred for v1.** The SWEA `/Groups` endpoint confirms no monetary
+> aggregates group exists (groups 1-12, 96-100, 130-138, 151, 155 cover only
+> rates / FX / SDR / TCW). SCB's FM5001 has fresh M3 via the PXWeb API but a
+> separate SCB scraper is out of v1 scope. FRED's OECD-MEI mirror
+> (`MABMM301SEM189N`) lags ~2 years — same staleness profile that disqualified
+> the CHF series. Restore by adding an SCB PXWeb scraper hitting FM5001;
+> see `db/migrations/0003_defer_se_m2_v1.sql` for the inverse migration recipe.
 
 ### Cross-currency
 
@@ -188,7 +197,7 @@ python/scrapers/
 ├── ecb.py           # EUR everything; FX reference rates
 ├── boc.py           # CAD everything via Valet; BCPI
 ├── snb.py           # CHF policy rate, M2, bond yields (only what SNB publishes)
-├── riksbank.py      # SEK policy rate, M2, bond yields (only what Riksbank publishes)
+├── riksbank.py      # SEK policy rate + bond yields via SWEA (M2 deferred — no SWEA group)
 └── live_fx.py       # Frankfurter, into live_fx_quotes, dashboard freshness only
 ```
 

@@ -99,6 +99,31 @@ transform = "none"
 verify = false
 
 # ----------------------------------------------------------------------------
+# SEK macros that don't have a clean Riksbank SWEA feed.
+# se_m2 is intentionally absent: SWEA carries only rates/FX (confirmed via
+# /Groups endpoint — no monetary aggregates group). SCB's FM5001 has fresh M3
+# via the PXWeb API but it's a separate scraper backlog item; FRED's OECD-MEI
+# mirror (MABMM301SEM189N) lags ~2 years. Treat as a known v1 gap, matches
+# the ca_indprod pattern.
+# ----------------------------------------------------------------------------
+
+[fred.se_cpi_yoy]
+# OECD-MEI Sweden CPI YoY %, already pre-computed (M657N variant).
+series_id = "CPALTT01SEM657N"
+transform = "none"
+verify = true
+
+[fred.se_unemployment]
+series_id = "LRHUTTTTSEM156S"
+transform = "none"
+verify = true
+
+[fred.se_indprod]
+series_id = "SWEPROINDMISMEI"
+transform = "none"
+verify = true
+
+# ----------------------------------------------------------------------------
 # ECB SDMX. URL pattern: https://data-api.ecb.europa.eu/service/data/{flow}/{key}
 # ----------------------------------------------------------------------------
 
@@ -273,3 +298,33 @@ cube_id = "rendeiduebd"
 filter = {D0 = "CHF", D1 = "10J"}
 transform = "monthly_mean"
 verify = true
+
+# ----------------------------------------------------------------------------
+# Riksbank SWEA. URL pattern:
+#   https://api.riksbank.se/swea/v1/Observations/{series_id}/{from}/{to}
+# Keyless. Returns JSON array of {"date": "YYYY-MM-DD", "value": <number>}
+# in ascending order. Business days only for yields; daily ffill for the
+# step-function policy rate.
+# ----------------------------------------------------------------------------
+
+[riksbank.se_policy_rate]
+# Riksbank policy rate (Reporänta, effective). Step function published on
+# decision dates; daily ffill then month-end (mirrors ECB DFR / BoC overnight).
+series_id = "SECBREPOEFF"
+transform = "monthly_last_ffill"
+verify = false
+
+[riksbank.se_2y]
+series_id = "SEGVB2YC"
+transform = "monthly_mean"
+verify = false
+
+[riksbank.se_5y]
+series_id = "SEGVB5YC"
+transform = "monthly_mean"
+verify = false
+
+[riksbank.se_10y]
+series_id = "SEGVB10YC"
+transform = "monthly_mean"
+verify = false
