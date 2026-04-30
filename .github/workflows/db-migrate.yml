@@ -1,0 +1,46 @@
+name: db-migrate
+
+# Apply pending SQL migrations from db/migrations/ to the prod Supabase DB.
+# Manual-trigger only — schema changes are deliberate. The runner reads from
+# `schema_migrations` so re-runs are idempotent: only files not yet recorded
+# are applied. Each migration owns its own BEGIN/COMMIT.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "List pending migrations without applying"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: db-migrate
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: python
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Sync deps
+        run: uv sync --frozen
+
+      - name: Apply migrations
+        run: |
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            uv run python -m scripts.migrate --dry-run
+          else
+            uv run python -m scripts.migrate
+          fi
