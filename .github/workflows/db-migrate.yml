@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: false
+      mark_applied:
+        description: "Space-separated filenames to record as applied without running (bootstrap)"
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: db-migrate
@@ -39,7 +44,11 @@ jobs:
 
       - name: Apply migrations
         run: |
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+          set -euo pipefail
+          mark_applied="${{ github.event.inputs.mark_applied }}"
+          if [ -n "$mark_applied" ]; then
+            uv run python -m scripts.migrate --mark-applied $mark_applied
+          elif [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             uv run python -m scripts.migrate --dry-run
           else
             uv run python -m scripts.migrate

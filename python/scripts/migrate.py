@@ -50,12 +50,34 @@ def apply_one(conn: psycopg.Connection, path: Path) -> None:
     logger.info("applied %s", path.name)
 
 
-def main(dry_run: bool) -> int:
+def mark_applied(conn: psycopg.Connection, filenames: list[str]) -> int:
+    # One-shot bootstrap for environments where migrations were applied out
+    # of band (e.g., via the Supabase SQL editor before this runner existed).
+    # Records filenames in schema_migrations without executing the SQL.
+    known = {p.name for p in discover_migrations()}
+    unknown = [f for f in filenames if f not in known]
+    if unknown:
+        raise ValueError(f"unknown migration file(s): {', '.join(unknown)}")
+    with conn.cursor() as cur:
+        for f in filenames:
+            cur.execute(
+                "INSERT INTO schema_migrations (filename) VALUES (%s) "
+                "ON CONFLICT DO NOTHING",
+                (f,),
+            )
+            logger.info("marked applied: %s", f)
+    return len(filenames)
+
+
+def main(dry_run: bool, to_mark: list[str] | None = None) -> int:
     conn = get_conn()
     conn.autocommit = True
     try:
         with conn.cursor() as cur:
             cur.execute(ENSURE_TRACKING_TABLE)
+
+        if to_mark:
+            return mark_applied(conn, to_mark)
 
         applied = already_applied(conn)
         files = discover_migrations()
@@ -87,7 +109,15 @@ if __name__ == "__main__":
         action="store_true",
         help="List pending migrations without applying.",
     )
+    parser.add_argument(
+        "--mark-applied",
+        nargs="+",
+        metavar="FILENAME",
+        help="Record these migration filenames as already applied without "
+             "executing their SQL. For bootstrapping environments where "
+             "migrations were applied out of band.",
+    )
     args = parser.parse_args()
-    n = main(args.dry_run)
-    logger.info("done: %d migrations applied", n)
+    n = main(args.dry_run, args.mark_applied)
+    logger.info("done: %d migrations processed", n)
     sys.exit(0)
