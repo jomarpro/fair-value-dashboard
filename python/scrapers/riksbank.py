@@ -11,8 +11,9 @@ from typing import Any
 import httpx
 import pandas as pd
 
-from shared.aggregate import to_monthly, to_month_end_index
+from shared.aggregate import to_month_end_index, to_monthly
 from shared.db import get_conn, upsert_macro_indicators
+from shared.retry import call_with_retry
 from shared.scraper_runs import scraper_run
 
 logger = logging.getLogger("scraper.riksbank")
@@ -34,8 +35,13 @@ def fetch_series(client: httpx.Client, series_id: str) -> pd.Series:
     # SWEA Observations payload is a flat list of
     # {"date": "YYYY-MM-DD", "value": <number>} sorted ascending.
     today = date.today().isoformat()
-    resp = client.get(f"{SWEA_BASE}/{series_id}/{HISTORY_START}/{today}")
-    resp.raise_for_status()
+
+    def _get() -> httpx.Response:
+        resp = client.get(f"{SWEA_BASE}/{series_id}/{HISTORY_START}/{today}")
+        resp.raise_for_status()
+        return resp
+
+    resp = call_with_retry(_get, label=series_id)
     obs = resp.json()
     if not obs:
         raise ValueError(f"SWEA returned no observations for {series_id}")
@@ -69,14 +75,20 @@ def main(only: list[str] | None = None) -> int:
     conn = get_conn()
     total = 0
     skipped: list[str] = []
+    failed: list[tuple[str, str]] = []
     try:
         with httpx.Client(timeout=120.0) as client, scraper_run(conn, "riksbank") as run:
             for indicator_id, spec in catalog.items():
                 logger.info("fetching %s (%s)", indicator_id, spec["series_id"])
                 try:
                     series = fetch_and_transform(client, indicator_id, spec)
-                except (httpx.HTTPStatusError, ValueError) as exc:
-                    if spec.get("verify"):
+                    n = upsert_macro_indicators(conn, indicator_id, "riksbank", series)
+                    conn.commit()
+                    logger.info("  upserted %d rows", n)
+                    total += n
+                except Exception as exc:
+                    conn.rollback()
+                    if spec.get("verify") and isinstance(exc, httpx.HTTPStatusError | ValueError):
                         logger.warning(
                             "skipping %s: %s. Series ID needs verification.",
                             indicator_id,
@@ -84,12 +96,14 @@ def main(only: list[str] | None = None) -> int:
                         )
                         skipped.append(indicator_id)
                         continue
-                    raise
-                n = upsert_macro_indicators(conn, indicator_id, "riksbank", series)
-                conn.commit()
-                logger.info("  upserted %d rows", n)
-                total += n
+                    logger.error("  %s failed after retries: %s", indicator_id, exc)
+                    failed.append((indicator_id, str(exc)))
             run.set_rows(total)
+            if failed:
+                names = ", ".join(f"{i} ({e})" for i, e in failed)
+                raise RuntimeError(
+                    f"{len(failed)}/{len(catalog)} series failed after retries: {names}"
+                )
     finally:
         conn.close()
     if skipped:

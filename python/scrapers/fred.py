@@ -11,8 +11,9 @@ from typing import Any
 import pandas as pd
 from fredapi import Fred
 
-from shared.aggregate import to_monthly, to_month_end_index
+from shared.aggregate import to_month_end_index, to_monthly
 from shared.db import get_conn, upsert_macro_indicators
+from shared.retry import call_with_retry
 from shared.scraper_runs import scraper_run
 
 logger = logging.getLogger("scraper.fred")
@@ -28,7 +29,7 @@ def load_catalog() -> dict[str, dict[str, Any]]:
 
 def fetch_and_transform(fred: Fred, indicator_id: str, spec: dict[str, Any]) -> pd.Series:
     series_id = spec["series_id"]
-    raw = fred.get_series(series_id)
+    raw = call_with_retry(lambda: fred.get_series(series_id), label=series_id)
     if not isinstance(raw.index, pd.DatetimeIndex):
         raw.index = pd.to_datetime(raw.index)
 
@@ -52,16 +53,27 @@ def main(only: list[str] | None = None) -> int:
 
     conn = get_conn()
     total = 0
+    failed: list[tuple[str, str]] = []
     try:
         with scraper_run(conn, "fred") as run:
             for indicator_id, spec in catalog.items():
                 logger.info("fetching %s (%s)", indicator_id, spec["series_id"])
-                series = fetch_and_transform(fred, indicator_id, spec)
-                n = upsert_macro_indicators(conn, indicator_id, "fred", series)
-                conn.commit()
-                logger.info("  upserted %d rows", n)
-                total += n
+                try:
+                    series = fetch_and_transform(fred, indicator_id, spec)
+                    n = upsert_macro_indicators(conn, indicator_id, "fred", series)
+                    conn.commit()
+                    logger.info("  upserted %d rows", n)
+                    total += n
+                except Exception as exc:
+                    conn.rollback()
+                    logger.error("  %s failed after retries: %s", indicator_id, exc)
+                    failed.append((indicator_id, str(exc)))
             run.set_rows(total)
+            if failed:
+                names = ", ".join(f"{i} ({e})" for i, e in failed)
+                raise RuntimeError(
+                    f"{len(failed)}/{len(catalog)} series failed after retries: {names}"
+                )
     finally:
         conn.close()
     return total

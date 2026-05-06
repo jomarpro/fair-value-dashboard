@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from typing import Any
 
 import httpx
 import pandas as pd
@@ -36,13 +35,18 @@ def fetch_active_pairs(conn) -> list[tuple[str, str, str]]:
 
 def fetch_eur_rates(
     client: httpx.Client, currencies: set[str]
-) -> dict[str, pd.Series]:
+) -> tuple[dict[str, pd.Series], dict[str, str]]:
     rates: dict[str, pd.Series] = {}
+    failed: dict[str, str] = {}
     for ccy in sorted(currencies - {"EUR"}):
         key = EUR_KEY_FMT.format(ccy=ccy)
         logger.info("fetching %s/%s", EUR_FLOW, key)
-        rates[ccy] = fetch_ecb_series(client, EUR_FLOW, key)
-    return rates
+        try:
+            rates[ccy] = fetch_ecb_series(client, EUR_FLOW, key)
+        except Exception as exc:
+            logger.error("  %s failed after retries: %s", ccy, exc)
+            failed[ccy] = str(exc)
+    return rates, failed
 
 
 def derive_pair_series(
@@ -73,9 +77,18 @@ def main(only: list[str] | None = None) -> int:
             logger.warning("no active fx_pairs to scrape")
             return 0
         currencies = {c for _, b, q in pairs for c in (b, q)}
+        skipped_pairs: list[str] = []
         with httpx.Client(timeout=120.0) as client, scraper_run(conn, "fx_prices") as run:
-            eur_rates = fetch_eur_rates(client, currencies)
+            eur_rates, failed_ccys = fetch_eur_rates(client, currencies)
             for pair, base, quote in pairs:
+                if base in failed_ccys or quote in failed_ccys:
+                    logger.warning(
+                        "  %s: skipped (missing rate for %s)",
+                        pair,
+                        base if base in failed_ccys else quote,
+                    )
+                    skipped_pairs.append(pair)
+                    continue
                 daily = derive_pair_series(base, quote, eur_rates)
                 monthly = to_monthly(daily, how="last")
                 n = upsert_prices(conn, pair, "ecb", monthly)
@@ -83,6 +96,12 @@ def main(only: list[str] | None = None) -> int:
                 logger.info("  %s: upserted %d rows", pair, n)
                 total += n
             run.set_rows(total)
+            if failed_ccys:
+                names = ", ".join(f"{c} ({e})" for c, e in failed_ccys.items())
+                raise RuntimeError(
+                    f"{len(failed_ccys)} currency rate(s) failed after retries: {names}; "
+                    f"skipped pairs: {', '.join(skipped_pairs) or 'none'}"
+                )
     finally:
         conn.close()
     return total
