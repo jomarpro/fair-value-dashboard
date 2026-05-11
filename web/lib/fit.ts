@@ -1,8 +1,9 @@
-// Spec normalization shared by the /api/fit route handler and (eventually)
-// the client-side sidebar. The shape mirrors python/ml/runner.normalize_spec
-// so that a spec normalized here matches what Python persisted, and the
-// cache lookup-by-columns succeeds.
+// Spec normalization + cache-or-fit lookup shared by /api/fit and the pair
+// page (which calls it directly to keep SSR fast). normalizeSpec mirrors
+// python/ml/runner.normalize_spec so a spec normalized here matches what
+// Python persisted, and the column-keyed cache lookup succeeds.
 
+import { pool } from "@/lib/db";
 import type { FitState } from "@/lib/fairValue";
 
 export type FitRow = {
@@ -108,4 +109,60 @@ export function normalizeSpec(input: SpecInput): NormalizedSpec {
     model_kind,
     model_version,
   };
+}
+
+const FASTAPI_URL = process.env.FASTAPI_URL ?? "http://localhost:8000";
+
+export type CachedFit = FitRow & { cache: "hit" | "miss" };
+
+async function lookupCached(spec: NormalizedSpec): Promise<FitRow | null> {
+  const { rows } = await pool.query<FitRow>(
+    `SELECT inputs_hash, pair, regressors, frequency, fit_window_y,
+            model_kind, model_version, data_asof, fit_state, diagnostics,
+            is_canonical
+     FROM fx_fair_value_fits
+     WHERE pair = $1
+       AND regressors = $2::text[]
+       AND frequency = $3
+       AND fit_window_y = $4
+       AND model_kind = $5
+       AND model_version = $6
+     ORDER BY data_asof DESC
+     LIMIT 1`,
+    [
+      spec.pair,
+      spec.regressors,
+      spec.frequency,
+      spec.fit_window_y,
+      spec.model_kind,
+      spec.model_version,
+    ],
+  );
+  return rows[0] ?? null;
+}
+
+async function fitViaFastAPI(spec: NormalizedSpec): Promise<FitRow> {
+  const res = await fetch(`${FASTAPI_URL}/fit`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(spec),
+  });
+  if (!res.ok) {
+    // FastAPI returns {detail: "..."} for HTTPExceptions; pass it through so
+    // callers (route handler, server page) surface the same message rather
+    // than a generic 502.
+    const detail = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new SpecError(
+      `fit service ${res.status}: ${detail.detail ?? res.statusText}`,
+      res.status === 422 ? 422 : 502,
+    );
+  }
+  return (await res.json()) as FitRow;
+}
+
+export async function getOrFitSpec(spec: NormalizedSpec): Promise<CachedFit> {
+  const cached = await lookupCached(spec);
+  if (cached) return { ...cached, cache: "hit" };
+  const fresh = await fitViaFastAPI(spec);
+  return { ...fresh, cache: "miss" };
 }

@@ -1,24 +1,18 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { pool } from "@/lib/db";
 import {
-  type FitState,
-  type ProjectedPrice,
-  projectPath,
-} from "@/lib/fairValue";
+  type FitRow,
+  type NormalizedSpec,
+  SpecError,
+  getOrFitSpec,
+  normalizeSpec,
+} from "@/lib/fit";
+import { type ProjectedPrice, projectPath } from "@/lib/fairValue";
 import { FairValueChart } from "@/components/FairValueChart";
+import { Sidebar } from "@/components/Sidebar";
 
-type FitRow = {
-  inputs_hash: string;
-  pair: string;
-  regressors: string[];
-  frequency: string;
-  fit_window_y: number;
-  model_kind: string;
-  model_version: string;
-  data_asof: string;
-  fit_state: FitState;
-  diagnostics: Record<string, number | null>;
-};
+export const dynamic = "force-dynamic";
 
 type PriceRow = { trade_date: string; close_px: string };
 type IndicatorRow = {
@@ -37,7 +31,7 @@ async function loadActivePairs(): Promise<Set<string>> {
 async function loadCanonicalFit(pair: string): Promise<FitRow | null> {
   const { rows } = await pool.query<FitRow>(
     `SELECT inputs_hash, pair, regressors, frequency, fit_window_y, model_kind,
-            model_version, data_asof, fit_state, diagnostics
+            model_version, data_asof, fit_state, diagnostics, is_canonical
      FROM fx_fair_value_fits
      WHERE pair = $1 AND is_canonical = true
      ORDER BY data_asof DESC
@@ -93,29 +87,94 @@ function fmtNumber(n: number | null | undefined, digits = 4): string {
   return n.toFixed(digits);
 }
 
+function parseRegressorsParam(value: string | string[] | undefined): string[] {
+  if (typeof value !== "string" || value.length === 0) return [];
+  return value
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+function parseWindowParam(value: string | string[] | undefined): number | null {
+  if (typeof value !== "string") return null;
+  const n = Number.parseInt(value, 10);
+  return Number.isInteger(n) ? n : null;
+}
+
+type Resolved =
+  | { kind: "canonical"; fit: FitRow }
+  | { kind: "spec"; fit: FitRow; cache: "hit" | "miss" }
+  | { kind: "error"; message: string };
+
+/**
+ * Resolve the fit to display. If searchParams specify regressors, fit the
+ * spec via the shared cache-or-FastAPI path. Otherwise fall back to the
+ * latest canonical row so /EURUSD with no params keeps its original view.
+ */
+async function resolveFit(
+  pair: string,
+  regressorsParam: string[],
+  windowParam: number | null,
+): Promise<Resolved> {
+  if (regressorsParam.length === 0) {
+    const fit = await loadCanonicalFit(pair);
+    if (!fit) return { kind: "error", message: "no canonical fit yet" };
+    return { kind: "canonical", fit };
+  }
+  let spec: NormalizedSpec;
+  try {
+    spec = normalizeSpec({
+      pair,
+      regressors: regressorsParam,
+      fit_window_y: windowParam ?? undefined,
+    });
+  } catch (e) {
+    return {
+      kind: "error",
+      message: e instanceof SpecError ? e.message : "invalid spec",
+    };
+  }
+  try {
+    const fit = await getOrFitSpec(spec);
+    return { kind: "spec", fit, cache: fit.cache };
+  } catch (e) {
+    return {
+      kind: "error",
+      message: e instanceof SpecError ? e.message : "fit failed",
+    };
+  }
+}
+
 export default async function PairPage(props: PageProps<"/[pair]">) {
   const { pair: rawPair } = await props.params;
+  const sp = await props.searchParams;
   const pair = rawPair.toUpperCase();
 
   const active = await loadActivePairs();
   if (!active.has(pair)) notFound();
 
-  const fit = await loadCanonicalFit(pair);
-  if (!fit) {
+  const regressorsParam = parseRegressorsParam(sp.regressors);
+  const windowParam = parseWindowParam(sp.window);
+
+  const resolved = await resolveFit(pair, regressorsParam, windowParam);
+
+  if (resolved.kind === "error") {
     return (
       <main className="mx-auto max-w-5xl px-6 py-12">
         <h1 className="text-2xl font-semibold">{pair}</h1>
-        <p className="mt-4 text-zinc-600">
-          No canonical fit yet. Run{" "}
-          <code className="rounded bg-zinc-100 px-1 py-0.5 text-sm">
-            uv run python -m ml.run_canonical
-          </code>{" "}
-          to populate.
+        <p className="mt-4 text-sm text-zinc-600">{resolved.message}</p>
+        <p className="mt-2 text-sm text-zinc-500">
+          Try the{" "}
+          <Link href={`/${pair}`} className="underline">
+            canonical view
+          </Link>
+          .
         </p>
       </main>
     );
   }
 
+  const fit = resolved.fit;
   const [prices, regressorMap] = await Promise.all([
     loadPrices(pair),
     loadRegressorMap(fit.regressors),
@@ -131,11 +190,27 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
   const r2Adj = fit.diagnostics.r_squared_adj;
   const rmse = fit.diagnostics.walk_forward_rmse;
   const dataAsof = fit.data_asof;
+  const cacheLabel =
+    resolved.kind === "canonical"
+      ? "canonical"
+      : resolved.cache === "hit"
+        ? "cached"
+        : "freshly fit";
 
   return (
-    <main className="mx-auto max-w-5xl px-6 py-10">
+    <main className="mx-auto max-w-6xl px-6 py-10">
       <header className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">{pair}</h1>
+        <div className="flex items-baseline justify-between gap-4">
+          <h1 className="text-2xl font-semibold tracking-tight">
+            <Link href="/" className="text-zinc-400 hover:text-zinc-600">
+              ←
+            </Link>{" "}
+            {pair}
+          </h1>
+          <span className="text-xs uppercase tracking-wide text-zinc-400">
+            {cacheLabel}
+          </span>
+        </div>
         <p className="mt-1 text-sm text-zinc-600">
           {fit.model_kind.toUpperCase()} · {fit.model_version} ·{" "}
           {fit.fit_window_y}y window · data as of {dataAsof}
@@ -158,7 +233,16 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
           </div>
         </dl>
       </header>
-      <FairValueChart data={projected} pair={pair} />
+      <div className="flex gap-8">
+        <Sidebar
+          pair={pair}
+          selectedRegressors={fit.regressors}
+          fitWindowY={fit.fit_window_y}
+        />
+        <div className="min-w-0 flex-1">
+          <FairValueChart data={projected} pair={pair} />
+        </div>
+      </div>
     </main>
   );
 }
