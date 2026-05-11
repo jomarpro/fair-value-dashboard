@@ -1,7 +1,9 @@
-"""Run a single canonical OLS spec end-to-end and persist to fx_fair_value_fits.
+"""Run the bundled canonical OLS specs and persist to fx_fair_value_fits.
 
-Phase-3 minimum viable: EURUSD log-return regressed on US/EU 2Y yields and
-CPI YoY (4 regressors). One spec, one row, idempotent re-runs.
+One spec per active pair using the same 2Y-yield + CPI-YoY template
+({base, quote} × {2y, cpi_yoy}). Each spec is fit, hashed, and upserted
+independently — a failure on one pair (missing data, etc) does not block
+the others. Re-runs are idempotent via the inputs_hash primary key.
 """
 from __future__ import annotations
 
@@ -21,14 +23,43 @@ from shared.hashing import inputs_hash
 
 logger = logging.getLogger("ml.run_canonical")
 
-CANONICAL_SPEC = {
-    "pair": "EURUSD",
-    "regressors": ["us_2y", "eu_2y", "us_cpi_yoy", "eu_cpi_yoy"],
-    "frequency": "monthly",
-    "fit_window_y": 10,
-    "model_kind": "ols",
-    "model_version": MODEL_VERSION,
+# Per-currency regressor mapping for the canonical 2Y + CPI-YoY template.
+_CURRENCY_REGRESSORS: dict[str, list[str]] = {
+    "USD": ["us_2y", "us_cpi_yoy"],
+    "EUR": ["eu_2y", "eu_cpi_yoy"],
+    "CAD": ["ca_2y", "ca_cpi_yoy"],
+    "SEK": ["se_2y", "se_cpi_yoy"],
 }
+
+
+def _build_canonical_specs(pairs: list[tuple[str, str, str]]) -> list[dict[str, Any]]:
+    specs: list[dict[str, Any]] = []
+    for pair, base, quote in pairs:
+        if base not in _CURRENCY_REGRESSORS or quote not in _CURRENCY_REGRESSORS:
+            logger.warning("skipping %s: no regressor template for %s/%s", pair, base, quote)
+            continue
+        regressors = sorted(
+            set(_CURRENCY_REGRESSORS[base] + _CURRENCY_REGRESSORS[quote])
+        )
+        specs.append(
+            {
+                "pair": pair,
+                "regressors": regressors,
+                "frequency": "monthly",
+                "fit_window_y": 10,
+                "model_kind": "ols",
+                "model_version": MODEL_VERSION,
+            }
+        )
+    return specs
+
+
+def load_active_pairs(conn: psycopg.Connection) -> list[tuple[str, str, str]]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT pair, base, quote FROM fx_pairs WHERE is_active = true ORDER BY pair"
+        )
+        return [(r[0], r[1], r[2]) for r in cur.fetchall()]
 
 
 def load_prices(conn: psycopg.Connection, pair: str) -> pd.Series:
@@ -116,31 +147,49 @@ def upsert_fit(
         )
 
 
-def main() -> int:
-    spec = dict(CANONICAL_SPEC)
+def _fit_one(conn: psycopg.Connection, spec: dict[str, Any]) -> bool:
+    pair = spec["pair"]
+    try:
+        prices = load_prices(conn, pair)
+        regressors = load_indicators(conn, spec["regressors"])
+        y, X, data_asof = build_design(prices, regressors, spec["fit_window_y"])
+    except ValueError as e:
+        logger.warning("%s: skipped (%s)", pair, e)
+        return False
+
+    fit_state, diagnostics = fit_ols(y, X)
+    hash_spec = {**spec, "data_asof": data_asof.date()}
+    h = inputs_hash(hash_spec)
+    logger.info(
+        "%s: n=%d asof=%s r2=%.4f wf_rmse=%.6f hash=%s",
+        pair,
+        len(y),
+        data_asof.date(),
+        diagnostics["r_squared"],
+        diagnostics["walk_forward_rmse"],
+        h[:12],
+    )
+    upsert_fit(conn, h, spec, data_asof, fit_state, diagnostics, is_canonical=True)
+    conn.commit()
+    return True
+
+
+def main(only: list[str] | None = None) -> tuple[int, int]:
     conn = get_conn()
     try:
-        logger.info("loading data for %s", spec["pair"])
-        prices = load_prices(conn, spec["pair"])
-        regressors = load_indicators(conn, spec["regressors"])
-
-        y, X, data_asof = build_design(prices, regressors, spec["fit_window_y"])
-        logger.info("fitting on %d obs through %s", len(y), data_asof.date())
-        fit_state, diagnostics = fit_ols(y, X)
-
-        hash_spec = {**spec, "data_asof": data_asof.date()}
-        h = inputs_hash(hash_spec)
-        logger.info(
-            "fit complete: r2=%.4f wf_rmse=%.6f hash=%s",
-            diagnostics["r_squared"],
-            diagnostics["walk_forward_rmse"],
-            h[:12],
-        )
-
-        upsert_fit(conn, h, spec, data_asof, fit_state, diagnostics, is_canonical=True)
-        conn.commit()
-        logger.info("upserted fit (canonical)")
-        return 1
+        pairs = load_active_pairs(conn)
+        if only:
+            allow = {p.upper() for p in only}
+            pairs = [t for t in pairs if t[0] in allow]
+            if not pairs:
+                logger.warning("no active pairs match --only=%s", ",".join(only))
+        specs = _build_canonical_specs(pairs)
+        logger.info("running %d canonical spec(s)", len(specs))
+        ok = 0
+        for spec in specs:
+            if _fit_one(conn, spec):
+                ok += 1
+        return ok, len(specs)
     finally:
         conn.close()
 
@@ -150,7 +199,10 @@ if __name__ == "__main__":
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    parser = argparse.ArgumentParser(description="Run the canonical OLS spec.")
-    parser.parse_args()
-    n = main()
-    sys.exit(0)
+    parser = argparse.ArgumentParser(description="Run the canonical OLS specs.")
+    parser.add_argument("--only", help="comma-separated list of pairs to fit")
+    args = parser.parse_args()
+    only = [p.strip() for p in args.only.split(",")] if args.only else None
+    ok, total = main(only=only)
+    logger.info("done: %d/%d specs upserted", ok, total)
+    sys.exit(0 if ok == total else 1)
