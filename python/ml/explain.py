@@ -187,14 +187,55 @@ def explain(
     )
 
 
-def main(inputs_hash: str, llm_model: str = DEFAULT_LLM_MODEL) -> dict[str, Any]:
-    facts = _load_model_facts()
-    conn = get_conn()
-    try:
-        fit = load_fit(conn, inputs_hash)
-    finally:
-        conn.close()
+def has_explanation(conn: psycopg.Connection, inputs_hash: str) -> bool:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM model_explanations WHERE inputs_hash = %s LIMIT 1",
+            (inputs_hash,),
+        )
+        return cur.fetchone() is not None
 
+
+def upsert_explanation(conn: psycopg.Connection, result: dict[str, Any]) -> None:
+    """Insert/update a model_explanations row. The DO UPDATE branch is what
+    the 6d regenerate button will use — for the runner's auto-generation
+    path we expect to hit DO INSERT every time (we check existence first).
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO model_explanations ("
+            "  inputs_hash, llm_model, prompt_version, facts_version, "
+            "  payload, output"
+            ") VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (inputs_hash) DO UPDATE SET "
+            "  llm_model = EXCLUDED.llm_model, "
+            "  prompt_version = EXCLUDED.prompt_version, "
+            "  facts_version = EXCLUDED.facts_version, "
+            "  payload = EXCLUDED.payload, "
+            "  output = EXCLUDED.output, "
+            "  generated_at = now()",
+            (
+                result["inputs_hash"],
+                result["llm_model"],
+                result["prompt_version"],
+                result["facts_version"],
+                json.dumps(result["payload"]),
+                json.dumps(result["output"]),
+            ),
+        )
+
+
+def generate(
+    conn: psycopg.Connection,
+    inputs_hash: str,
+    *,
+    llm_model: str = DEFAULT_LLM_MODEL,
+) -> dict[str, Any]:
+    """Load fit + curated facts, build payload, call the LLM, return the
+    structured result. Does not write anything.
+    """
+    facts = _load_model_facts()
+    fit = load_fit(conn, inputs_hash)
     payload = build_payload(fit, facts)
     logger.info(
         "explaining %s for %s (%s, %dy, %d regressors)",
@@ -215,6 +256,29 @@ def main(inputs_hash: str, llm_model: str = DEFAULT_LLM_MODEL) -> dict[str, Any]
     }
 
 
+def generate_and_persist_if_missing(
+    conn: psycopg.Connection,
+    inputs_hash: str,
+    *,
+    llm_model: str = DEFAULT_LLM_MODEL,
+) -> dict[str, Any] | None:
+    """Hook called from runner.fit_and_persist. Skips silently when the API
+    key is missing (so dev/CI still works) and when an explanation already
+    exists for this hash (cache hit, no point re-spending). Returns the
+    persisted result, or None if skipped.
+    """
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        logger.info("ANTHROPIC_API_KEY not set; skipping explanation")
+        return None
+    if has_explanation(conn, inputs_hash):
+        logger.info("explanation already exists for %s; skipping", inputs_hash[:12])
+        return None
+    result = generate(conn, inputs_hash, llm_model=llm_model)
+    upsert_explanation(conn, result)
+    conn.commit()
+    return result
+
+
 if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO,
@@ -227,7 +291,22 @@ if __name__ == "__main__":
         default=DEFAULT_LLM_MODEL,
         help=f"Anthropic model id (default: {DEFAULT_LLM_MODEL})",
     )
+    parser.add_argument(
+        "--persist",
+        action="store_true",
+        help="upsert the result into model_explanations",
+    )
     args = parser.parse_args()
-    result = main(args.inputs_hash, llm_model=args.llm_model)
+
+    conn = get_conn()
+    try:
+        result = generate(conn, args.inputs_hash, llm_model=args.llm_model)
+        if args.persist:
+            upsert_explanation(conn, result)
+            conn.commit()
+            logger.info("persisted explanation for %s", args.inputs_hash[:12])
+    finally:
+        conn.close()
+
     json.dump(result["output"], sys.stdout, indent=2)
     sys.stdout.write("\n")
