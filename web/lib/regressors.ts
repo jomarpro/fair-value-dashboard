@@ -207,12 +207,12 @@ export type RegressorGroup = {
 };
 
 /**
- * Group the pair's relevant regressors for sidebar display. Four groups:
- * pair-specific differentials first (most theoretically motivated for FX),
- * then base currency, quote currency, then global (cross-currency).
- * Within each group, items are ordered by category (rates → inflation →
- * labor → ...); ties keep their REGRESSORS-array order so e.g. yields run
- * 2Y → 5Y → 10Y rather than alphabetical.
+ * Group the pair's relevant regressors for sidebar display. Four groups,
+ * in order: base currency, quote currency, pair-specific differentials,
+ * then global (cross-currency). Within each group, items are ordered by
+ * category (rates → inflation → labor → ...); ties keep their
+ * REGRESSORS-array order so e.g. yields run 2Y → 5Y → 10Y rather than
+ * alphabetical.
  */
 export function groupRegressorsForPair(pair: string): RegressorGroup[] {
   const match = pair.toUpperCase().match(BASE_AND_QUOTE_RE);
@@ -227,12 +227,12 @@ export function groupRegressorsForPair(pair: string): RegressorGroup[] {
       })
       .map(({ r }) => r);
   const groups: RegressorGroup[] = [];
-  const diffs = differentialsForPair(pair);
-  if (diffs.length > 0) groups.push({ heading: "Differentials", regressors: diffs });
   for (const ccy of [base, quote] as Currency[]) {
     const regs = sortStable(REGRESSORS.filter((r) => r.currency === ccy));
     if (regs.length > 0) groups.push({ heading: `${ccy} variables`, regressors: regs });
   }
+  const diffs = differentialsForPair(pair);
+  if (diffs.length > 0) groups.push({ heading: "Differentials", regressors: diffs });
   const cross = sortStable(REGRESSORS.filter((r) => r.currency === "cross"));
   if (cross.length > 0) groups.push({ heading: "Global variables", regressors: cross });
   return groups;
