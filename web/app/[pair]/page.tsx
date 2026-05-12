@@ -9,9 +9,11 @@ import {
   normalizeSpec,
 } from "@/lib/fit";
 import { type ProjectedPrice, projectPath } from "@/lib/fairValue";
+import { AiCommentary } from "@/components/AiCommentary";
 import { FairValueChart } from "@/components/FairValueChart";
 import { Sidebar } from "@/components/Sidebar";
 import { RangeSelector } from "@/components/RangeSelector";
+import { loadExplanation } from "@/lib/explanation";
 import { DEFAULT_RANGE, RANGE_CHOICES, type Range } from "@/lib/range";
 import { SPREAD_LEGS, regressorById } from "@/lib/regressors";
 
@@ -224,9 +226,10 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
   }
 
   const fit = resolved.fit;
-  const [prices, regressorMap] = await Promise.all([
+  const [prices, regressorMap, explanation] = await Promise.all([
     loadPrices(pair),
     loadRegressorMap(fit.regressors),
+    loadExplanation(fit.inputs_hash),
   ]);
 
   const projectedAll: ProjectedPrice[] = projectPath(
@@ -298,6 +301,7 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
                 <dd className="font-mono">{fmtNumber(rmse, 6)}</dd>
               </div>
             </dl>
+            <AiCommentary explanation={explanation} />
           </section>
         </div>
       </div>
