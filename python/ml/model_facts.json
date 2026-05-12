@@ -1,0 +1,34 @@
+{
+  "facts_version": "1",
+  "models": {
+    "ols": {
+      "name": "Ordinary Least Squares",
+      "family": "linear_regression",
+      "captures": [
+        "linear_relationships",
+        "additive_effects",
+        "magnitude_via_coefficients"
+      ],
+      "limitations": [
+        "no_non_linearity",
+        "no_regime_switching",
+        "assumes_homoscedasticity",
+        "sensitive_to_collinearity",
+        "no_mean_reversion_prior"
+      ],
+      "min_sample_suggested": 30,
+      "native_uncertainty": true,
+      "uncertainty_method": "gaussian_prediction_interval_from_covariance",
+      "diagnostics_to_inspect": [
+        "r_squared",
+        "walk_forward_rmse",
+        "f_pvalue"
+      ],
+      "fx_modeling_notes": [
+        "OLS on FX log-returns gives a baseline; coefficients are interpretable as 'this regressor moves the next-period log-return by beta'.",
+        "Differential regressors (e.g. eu_us_2y, eu_us_cpi_yoy) match UIP and Taylor-rule priors better than individual legs.",
+        "Levels of non-stationary series (e.g. CPI index) will produce spurious coefficients; prefer YoY changes or differentials."
+      ]
+    }
+  }
+}
