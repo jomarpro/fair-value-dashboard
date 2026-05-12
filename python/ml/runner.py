@@ -247,16 +247,11 @@ def fit_and_persist(
     )
     conn.commit()
 
-    # Generate the LLM commentary after the fit has landed. Local import to
-    # avoid pulling the anthropic SDK at import time for callers that only
-    # need the fit path. Failures are logged but don't fail the fit — the
-    # dashboard's regenerate button (6d) can retry.
-    try:
-        from ml.explain import generate_and_persist_if_missing
-
-        generate_and_persist_if_missing(conn, h)
-    except Exception as e:  # noqa: BLE001 — explanation is best-effort
-        logger.warning("explanation failed for %s: %s", h[:12], e)
+    # Note: LLM commentary is no longer generated here. Fits used to block
+    # on a 15-20s Anthropic call, which made every novel sidebar pick feel
+    # slow. The explainer is now on-demand via POST /explanation, triggered
+    # by a button in the dashboard. The canonical batch can still backfill
+    # via `python -m ml.explain --inputs-hash <h> --persist`.
 
     return {
         "inputs_hash": h,

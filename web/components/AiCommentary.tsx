@@ -1,7 +1,9 @@
+import { GenerateCommentaryButton } from "@/components/GenerateCommentaryButton";
 import { type ExplanationRow, cleanVerdict } from "@/lib/explanation";
 
 type Props = {
   explanation: ExplanationRow | null;
+  inputs_hash: string;
 };
 
 function Section({
@@ -29,12 +31,23 @@ function Section({
   );
 }
 
-export function AiCommentary({ explanation }: Props) {
+export function AiCommentary({ explanation, inputs_hash }: Props) {
   if (!explanation) {
     return (
-      <section className="mt-6 rounded-md border border-dashed border-zinc-200 p-4 text-sm text-zinc-500">
-        Commentary will appear once the LLM finishes its first pass on this
-        fit. Re-run the page if it doesn&apos;t show up shortly.
+      <section className="mt-8 border-t border-zinc-200 pt-5">
+        <header className="mb-3 flex items-baseline justify-between gap-4">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-700">
+            Commentary
+          </h2>
+          <span className="text-xs text-zinc-400">
+            Not generated yet · runs on-demand
+          </span>
+        </header>
+        <p className="mb-4 text-sm text-zinc-600">
+          AI commentary references the actual diagnostics of this fit and
+          takes ~15-20 seconds to generate. It is cached after the first run.
+        </p>
+        <GenerateCommentaryButton inputs_hash={inputs_hash} />
       </section>
     );
   }

@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from ml.explain import generate_and_persist_if_missing
 from ml.runner import (
     fit_and_persist,
     latest_model_version,
@@ -65,5 +66,50 @@ def fit(req: FitRequest) -> dict[str, Any]:
         return fit_and_persist(conn, spec, is_canonical=False)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
+    finally:
+        conn.close()
+
+
+class ExplainRequest(BaseModel):
+    inputs_hash: str = Field(min_length=64, max_length=64)
+
+
+@app.post("/explanation")
+def explanation(req: ExplainRequest) -> dict[str, Any]:
+    """Generate-if-missing and return the model_explanations row.
+    Idempotent: a second call with the same inputs_hash returns the same row
+    without re-spending on the LLM.
+    """
+    conn = get_conn()
+    try:
+        result = generate_and_persist_if_missing(conn, req.inputs_hash)
+        if result is not None:
+            return result
+        # Already-cached path: read what's there and return the same shape.
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT inputs_hash, llm_model, prompt_version, facts_version, "
+                "       payload, output "
+                "FROM model_explanations WHERE inputs_hash = %s",
+                (req.inputs_hash,),
+            )
+            row = cur.fetchone()
+        if not row:
+            # Reachable only when ANTHROPIC_API_KEY is missing: skipped
+            # generation, no existing row.
+            raise HTTPException(
+                status_code=503,
+                detail="explainer unavailable (ANTHROPIC_API_KEY not set on server)",
+            )
+        return {
+            "inputs_hash": row[0],
+            "llm_model": row[1],
+            "prompt_version": row[2],
+            "facts_version": row[3],
+            "payload": row[4],
+            "output": row[5],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
     finally:
         conn.close()

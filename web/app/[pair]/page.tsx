@@ -301,7 +301,10 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
                 <dd className="font-mono">{fmtNumber(rmse, 6)}</dd>
               </div>
             </dl>
-            <AiCommentary explanation={explanation} />
+            <AiCommentary
+              explanation={explanation}
+              inputs_hash={fit.inputs_hash}
+            />
           </section>
         </div>
       </div>
