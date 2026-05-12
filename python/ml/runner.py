@@ -55,13 +55,39 @@ def load_prices(conn: psycopg.Connection, pair: str) -> pd.Series:
 
 
 # Synthetic regressor IDs that don't live in macro_indicators directly — they
-# are computed as (long_leg - short_leg) at load time. Naming is long_short
-# so `us_10y_2y` reads as "10Y minus 2Y" and matches the sidebar label.
+# are computed as (leg_a - leg_b) at load time.
+#
+# Two families:
+#   - Term-structure spreads (e.g. us_10y_2y = us_10y - us_2y); reads as
+#     "10Y minus 2Y" and matches the sidebar label.
+#   - Cross-currency differentials (e.g. eu_us_2y = eu_2y - us_2y); reads as
+#     "EUR minus USD 2Y". Used by FX models to encode UIP / Taylor-rule
+#     intuitions (the differential drives FX, not each leg alone).
+_CCYS: tuple[str, ...] = ("us", "eu", "ca", "se")
+_DIFFERENTIABLE_VARS: tuple[str, ...] = (
+    "policy_rate",
+    "2y",
+    "5y",
+    "10y",
+    "cpi_yoy",
+    "unemployment",
+)
+
 _SPREAD_LEGS: dict[str, tuple[str, str]] = {
     f"{ccy}_{long}_{short}": (f"{ccy}_{long}", f"{ccy}_{short}")
-    for ccy in ("us", "eu", "ca", "se")
+    for ccy in _CCYS
     for long, short in (("5y", "2y"), ("10y", "2y"))
 }
+
+for _base in _CCYS:
+    for _quote in _CCYS:
+        if _base == _quote:
+            continue
+        for _var in _DIFFERENTIABLE_VARS:
+            _SPREAD_LEGS[f"{_base}_{_quote}_{_var}"] = (
+                f"{_base}_{_var}",
+                f"{_quote}_{_var}",
+            )
 
 
 def _load_indicators_from_db(

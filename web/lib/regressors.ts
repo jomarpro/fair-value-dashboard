@@ -14,8 +14,15 @@ export type RegressorCategory = "rates" | "inflation" | "labor" | "activity" | "
 export type Regressor = {
   id: string;
   label: string;
-  currency: Currency | "cross";
+  currency: Currency | "cross" | "differential";
   category: RegressorCategory;
+};
+
+const CCY_PREFIX: Record<Currency, string> = {
+  USD: "us",
+  EUR: "eu",
+  CAD: "ca",
+  SEK: "se",
 };
 
 export const REGRESSORS: Regressor[] = [
@@ -74,30 +81,92 @@ export const REGRESSORS: Regressor[] = [
   // wire them back in once we've validated their behavior in the model.
 ];
 
-const BY_ID = new Map(REGRESSORS.map((r) => [r.id, r]));
+const BY_ID = new Map<string, Regressor>(REGRESSORS.map((r) => [r.id, r]));
+// Register every possible cross-currency differential so the page summary
+// (which doesn't know the pair) can map the ID back to its friendly label.
+for (const base of ["us", "eu", "ca", "se"] as const) {
+  for (const quote of ["us", "eu", "ca", "se"] as const) {
+    if (base === quote) continue;
+    for (const [suffix, label] of [
+      ["policy_rate", "Policy rate differential"],
+      ["2y", "2Y yield differential"],
+      ["5y", "5Y yield differential"],
+      ["10y", "10Y yield differential"],
+      ["cpi_yoy", "CPI YoY differential"],
+      ["unemployment", "Unemployment differential"],
+    ] as const) {
+      BY_ID.set(`${base}_${quote}_${suffix}`, {
+        id: `${base}_${quote}_${suffix}`,
+        label,
+        currency: "differential",
+        category: "rates",
+      });
+    }
+  }
+}
 
 export function regressorById(id: string): Regressor | undefined {
   return BY_ID.get(id);
 }
 
 // Synthetic regressor IDs not present in macro_indicators — computed as
-// (long_leg - short_leg). Mirrors _SPREAD_LEGS in python/ml/runner.py;
-// both sides must agree on the definition.
-export const SPREAD_LEGS: Record<string, readonly [string, string]> =
-  Object.fromEntries(
-    (["us", "eu", "ca", "se"] as const).flatMap((ccy) =>
-      ([
-        ["5y", "2y"],
-        ["10y", "2y"],
-      ] as const).map(([long, short]) => [
-        `${ccy}_${long}_${short}`,
-        [`${ccy}_${long}`, `${ccy}_${short}`] as readonly [string, string],
-      ]),
-    ),
-  );
+// (leg_a - leg_b). Mirrors _SPREAD_LEGS in python/ml/runner.py; both sides
+// must agree on the definition. Two families:
+//   - term-structure spreads ({ccy}_{long}_{short}, e.g. us_10y_2y)
+//   - cross-currency differentials ({base}_{quote}_{var}, e.g. eu_us_2y)
+const CCYS = ["us", "eu", "ca", "se"] as const;
+const DIFFERENTIABLE_VARS = [
+  { suffix: "policy_rate", label: "Policy rate differential" },
+  { suffix: "2y", label: "2Y yield differential" },
+  { suffix: "5y", label: "5Y yield differential" },
+  { suffix: "10y", label: "10Y yield differential" },
+  { suffix: "cpi_yoy", label: "CPI YoY differential" },
+  { suffix: "unemployment", label: "Unemployment differential" },
+] as const;
+
+const _legs: Record<string, readonly [string, string]> = {};
+for (const ccy of CCYS) {
+  for (const [long, short] of [["5y", "2y"], ["10y", "2y"]] as const) {
+    _legs[`${ccy}_${long}_${short}`] = [`${ccy}_${long}`, `${ccy}_${short}`];
+  }
+}
+for (const base of CCYS) {
+  for (const quote of CCYS) {
+    if (base === quote) continue;
+    for (const { suffix } of DIFFERENTIABLE_VARS) {
+      _legs[`${base}_${quote}_${suffix}`] = [
+        `${base}_${suffix}`,
+        `${quote}_${suffix}`,
+      ];
+    }
+  }
+}
+export const SPREAD_LEGS: Record<string, readonly [string, string]> = _legs;
 
 export function isSpread(id: string): boolean {
   return id in SPREAD_LEGS;
+}
+
+/**
+ * Build the cross-currency differentials available for a given pair, sided
+ * base-minus-quote (matches the pair convention so the sign aligns with FX
+ * intuition: EURUSD up = EUR strong vs USD = positive rate differential).
+ * Not part of the static REGRESSORS list because each entry is only valid
+ * for its own pair.
+ */
+export function differentialsForPair(pair: string): Regressor[] {
+  const match = pair.toUpperCase().match(BASE_AND_QUOTE_RE);
+  if (!match) return [];
+  const [, baseCcy, quoteCcy] = match;
+  const basePrefix = CCY_PREFIX[baseCcy as Currency];
+  const quotePrefix = CCY_PREFIX[quoteCcy as Currency];
+  if (!basePrefix || !quotePrefix) return [];
+  return DIFFERENTIABLE_VARS.map(({ suffix, label }) => ({
+    id: `${basePrefix}_${quotePrefix}_${suffix}`,
+    label,
+    currency: "differential" as const,
+    category: "rates" as const,
+  }));
 }
 
 const BASE_AND_QUOTE_RE = /^([A-Z]{3})([A-Z]{3})$/;
@@ -138,8 +207,9 @@ export type RegressorGroup = {
 };
 
 /**
- * Group the pair's relevant regressors for sidebar display. Three groups
- * only: base currency, quote currency, then global (cross-currency).
+ * Group the pair's relevant regressors for sidebar display. Four groups:
+ * pair-specific differentials first (most theoretically motivated for FX),
+ * then base currency, quote currency, then global (cross-currency).
  * Within each group, items are ordered by category (rates → inflation →
  * labor → ...); ties keep their REGRESSORS-array order so e.g. yields run
  * 2Y → 5Y → 10Y rather than alphabetical.
@@ -157,6 +227,8 @@ export function groupRegressorsForPair(pair: string): RegressorGroup[] {
       })
       .map(({ r }) => r);
   const groups: RegressorGroup[] = [];
+  const diffs = differentialsForPair(pair);
+  if (diffs.length > 0) groups.push({ heading: "Differentials", regressors: diffs });
   for (const ccy of [base, quote] as Currency[]) {
     const regs = sortStable(REGRESSORS.filter((r) => r.currency === ccy));
     if (regs.length > 0) groups.push({ heading: `${ccy} variables`, regressors: regs });
