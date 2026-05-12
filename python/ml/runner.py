@@ -54,7 +54,17 @@ def load_prices(conn: psycopg.Connection, pair: str) -> pd.Series:
     return pd.Series(vals, index=idx, name=pair)
 
 
-def load_indicators(
+# Synthetic regressor IDs that don't live in macro_indicators directly — they
+# are computed as (long_leg - short_leg) at load time. Naming is long_short
+# so `us_10y_2y` reads as "10Y minus 2Y" and matches the sidebar label.
+_SPREAD_LEGS: dict[str, tuple[str, str]] = {
+    f"{ccy}_{long}_{short}": (f"{ccy}_{long}", f"{ccy}_{short}")
+    for ccy in ("us", "eu", "ca", "se")
+    for long, short in (("5y", "2y"), ("10y", "2y"))
+}
+
+
+def _load_indicators_from_db(
     conn: psycopg.Connection, indicator_ids: list[str]
 ) -> pd.DataFrame:
     with conn.cursor() as cur:
@@ -74,6 +84,31 @@ def load_indicators(
     missing = [i for i in indicator_ids if i not in wide.columns]
     if missing:
         raise ValueError(f"no observations for {missing}")
+    return wide
+
+
+def load_indicators(
+    conn: psycopg.Connection, indicator_ids: list[str]
+) -> pd.DataFrame:
+    """Load a wide frame of regressor values, computing spread regressors on
+    the way out. Spreads are identified by membership in _SPREAD_LEGS; we
+    pull both legs from the DB and subtract — derived series live nowhere
+    on disk, so there's nothing to keep in sync.
+    """
+    direct = [i for i in indicator_ids if i not in _SPREAD_LEGS]
+    spreads = [i for i in indicator_ids if i in _SPREAD_LEGS]
+
+    needed: set[str] = set(direct)
+    for s in spreads:
+        long_id, short_id = _SPREAD_LEGS[s]
+        needed.add(long_id)
+        needed.add(short_id)
+
+    wide = _load_indicators_from_db(conn, sorted(needed))
+    for s in spreads:
+        long_id, short_id = _SPREAD_LEGS[s]
+        wide[s] = wide[long_id] - wide[short_id]
+
     return wide.reindex(columns=indicator_ids)
 
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useTransition } from "react";
 import { groupRegressorsForPair } from "@/lib/regressors";
 
@@ -10,24 +10,28 @@ type Props = {
   fitWindowY: number;
 };
 
-const WINDOW_CHOICES = [5, 10, 15];
+const WINDOW_CHOICES = [2, 5, 10, 15];
 
 function buildHref(
   pair: string,
   regressors: string[],
   window: number,
+  carry: URLSearchParams,
 ): string {
-  const params = new URLSearchParams();
-  // Sort + dedupe so the URL is canonical — same selections always yield the
-  // same href, regardless of click order. Matches normalizeSpec on the server.
+  // Start from the current params so unrelated state (e.g. ?range=) survives
+  // sidebar interactions. Sort + dedupe regressors so the URL is canonical —
+  // same selections always yield the same href, regardless of click order.
+  const params = new URLSearchParams(carry);
   const cleaned = Array.from(new Set(regressors)).sort();
   if (cleaned.length > 0) params.set("regressors", cleaned.join(","));
+  else params.delete("regressors");
   params.set("window", String(window));
   return `/${pair}?${params.toString()}`;
 }
 
 export function Sidebar({ pair, selectedRegressors, fitWindowY }: Props) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
   const selected = useMemo(() => new Set(selectedRegressors), [selectedRegressors]);
   const groups = useMemo(() => groupRegressorsForPair(pair), [pair]);
@@ -35,7 +39,9 @@ export function Sidebar({ pair, selectedRegressors, fitWindowY }: Props) {
   const navigate = (next: string[], window: number) => {
     if (next.length === 0) return; // OLS needs ≥1 regressor; ignore the toggle
     startTransition(() => {
-      router.replace(buildHref(pair, next, window), { scroll: false });
+      router.replace(buildHref(pair, next, window, searchParams), {
+        scroll: false,
+      });
     });
   };
 
@@ -49,7 +55,7 @@ export function Sidebar({ pair, selectedRegressors, fitWindowY }: Props) {
   const setWindow = (w: number) => navigate(selectedRegressors, w);
 
   return (
-    <aside className="w-60 shrink-0 space-y-6 text-sm">
+    <aside className="w-52 shrink-0 space-y-6 text-sm">
       <section>
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
           Fit window

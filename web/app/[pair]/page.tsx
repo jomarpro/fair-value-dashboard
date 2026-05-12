@@ -11,6 +11,9 @@ import {
 import { type ProjectedPrice, projectPath } from "@/lib/fairValue";
 import { FairValueChart } from "@/components/FairValueChart";
 import { Sidebar } from "@/components/Sidebar";
+import { RangeSelector } from "@/components/RangeSelector";
+import { DEFAULT_RANGE, RANGE_CHOICES, type Range } from "@/lib/range";
+import { SPREAD_LEGS, regressorById } from "@/lib/regressors";
 
 export const dynamic = "force-dynamic";
 
@@ -57,12 +60,28 @@ async function loadPrices(
 async function loadRegressorMap(
   indicatorIds: string[],
 ): Promise<Map<string, Record<string, number>>> {
+  // Resolve synthetic spread IDs to their underlying legs before querying,
+  // then derive the spread columns per date. Matches load_indicators in
+  // python/ml/runner.py.
+  const directIds = new Set<string>();
+  const spreadIds: string[] = [];
+  for (const id of indicatorIds) {
+    if (id in SPREAD_LEGS) {
+      spreadIds.push(id);
+      const [long, short] = SPREAD_LEGS[id];
+      directIds.add(long);
+      directIds.add(short);
+    } else {
+      directIds.add(id);
+    }
+  }
+
   const { rows } = await pool.query<IndicatorRow>(
     `SELECT indicator_id, observation_date, value
      FROM macro_indicators
      WHERE indicator_id = ANY($1::text[])
      ORDER BY observation_date`,
-    [indicatorIds],
+    [Array.from(directIds)],
   );
   const map = new Map<string, Record<string, number>>();
   for (const r of rows) {
@@ -72,6 +91,15 @@ async function loadRegressorMap(
       map.set(r.observation_date, entry);
     }
     entry[r.indicator_id] = Number(r.value);
+  }
+  // Compute each requested spread from its two legs.
+  for (const [date, regs] of map) {
+    for (const sid of spreadIds) {
+      const [long, short] = SPREAD_LEGS[sid];
+      if (regs[long] !== undefined && regs[short] !== undefined) {
+        regs[sid] = regs[long] - regs[short];
+      }
+    }
   }
   // Drop dates that don't have every regressor — projectPath would skip them anyway.
   for (const [date, regs] of map) {
@@ -99,6 +127,26 @@ function parseWindowParam(value: string | string[] | undefined): number | null {
   if (typeof value !== "string") return null;
   const n = Number.parseInt(value, 10);
   return Number.isInteger(n) ? n : null;
+}
+
+function parseRangeParam(value: string | string[] | undefined): Range {
+  if (typeof value !== "string") return DEFAULT_RANGE;
+  return (RANGE_CHOICES as readonly string[]).includes(value)
+    ? (value as Range)
+    : DEFAULT_RANGE;
+}
+
+function trimByRange<T extends { date: string }>(rows: T[], range: Range): T[] {
+  if (range === "all" || rows.length === 0) return rows;
+  const years = Number.parseInt(range, 10);
+  // 'YYYY-MM-DD' is lexicographically sortable, so compute the cutoff with
+  // string arithmetic instead of Date — avoids invalid-Date pitfalls when
+  // a row's date isn't strictly ISO (timezones, partial dates, etc).
+  const latestDate = rows[rows.length - 1].date;
+  if (!/^\d{4}-\d{2}-\d{2}/.test(latestDate)) return rows;
+  const latestYear = Number.parseInt(latestDate.slice(0, 4), 10);
+  const cutoff = `${latestYear - years}${latestDate.slice(4, 10)}`;
+  return rows.filter((r) => r.date >= cutoff);
 }
 
 type Resolved =
@@ -155,6 +203,7 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
 
   const regressorsParam = parseRegressorsParam(sp.regressors);
   const windowParam = parseWindowParam(sp.window);
+  const range = parseRangeParam(sp.range);
 
   const resolved = await resolveFit(pair, regressorsParam, windowParam);
 
@@ -180,11 +229,12 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
     loadRegressorMap(fit.regressors),
   ]);
 
-  const projected: ProjectedPrice[] = projectPath(
+  const projectedAll: ProjectedPrice[] = projectPath(
     fit.fit_state,
     prices,
     regressorMap,
   );
+  const projected = trimByRange(projectedAll, range);
 
   const r2 = fit.diagnostics.r_squared;
   const r2Adj = fit.diagnostics.r_squared_adj;
@@ -197,50 +247,58 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
         ? "cached"
         : "freshly fit";
 
+  const regressorLabels = fit.regressors.map(
+    (id) => regressorById(id)?.label ?? id,
+  );
+
   return (
-    <main className="mx-auto max-w-6xl px-6 py-10">
-      <header className="mb-6">
-        <div className="flex items-baseline justify-between gap-4">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            <Link href="/" className="text-zinc-400 hover:text-zinc-600">
-              ←
-            </Link>{" "}
-            {pair}
-          </h1>
-          <span className="text-xs uppercase tracking-wide text-zinc-400">
-            {cacheLabel}
-          </span>
-        </div>
-        <p className="mt-1 text-sm text-zinc-600">
-          {fit.model_kind.toUpperCase()} · {fit.model_version} ·{" "}
-          {fit.fit_window_y}y window · data as of {dataAsof}
-        </p>
-        <p className="mt-1 text-sm text-zinc-600">
-          Regressors: {fit.regressors.join(", ")}
-        </p>
-        <dl className="mt-3 grid grid-cols-3 gap-4 text-sm">
-          <div>
-            <dt className="text-zinc-500">R²</dt>
-            <dd className="font-mono">{fmtNumber(r2)}</dd>
-          </div>
-          <div>
-            <dt className="text-zinc-500">Adj. R²</dt>
-            <dd className="font-mono">{fmtNumber(r2Adj)}</dd>
-          </div>
-          <div>
-            <dt className="text-zinc-500">Walk-forward RMSE</dt>
-            <dd className="font-mono">{fmtNumber(rmse, 6)}</dd>
-          </div>
-        </dl>
+    <main className="mx-auto w-full max-w-7xl px-8 py-10">
+      <header className="mb-6 flex items-baseline justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight">
+          <Link href="/" className="text-zinc-400 hover:text-zinc-600">
+            ←
+          </Link>{" "}
+          {pair.slice(0, 3)}/{pair.slice(3)} Fair Value Model
+        </h1>
+        <span className="text-xs uppercase tracking-wide text-zinc-400">
+          {cacheLabel}
+        </span>
       </header>
-      <div className="flex gap-8">
+      <div className="flex gap-10">
         <Sidebar
           pair={pair}
           selectedRegressors={fit.regressors}
           fitWindowY={fit.fit_window_y}
         />
         <div className="min-w-0 flex-1">
+          <div className="mb-3 flex justify-end">
+            <RangeSelector range={range} />
+          </div>
           <FairValueChart data={projected} pair={pair} />
+          <section className="mt-6 space-y-3 border-t border-zinc-200 pt-4">
+            <p className="text-sm text-zinc-600">
+              {fit.model_kind.toUpperCase()} · {fit.model_version} ·{" "}
+              {fit.fit_window_y}y window · data as of {dataAsof}
+            </p>
+            <p className="text-sm text-zinc-600">
+              <span className="text-zinc-500">Regressors:</span>{" "}
+              {regressorLabels.join(", ")}
+            </p>
+            <dl className="grid grid-cols-3 gap-4 text-sm">
+              <div>
+                <dt className="text-zinc-500">R²</dt>
+                <dd className="font-mono">{fmtNumber(r2)}</dd>
+              </div>
+              <div>
+                <dt className="text-zinc-500">Adj. R²</dt>
+                <dd className="font-mono">{fmtNumber(r2Adj)}</dd>
+              </div>
+              <div>
+                <dt className="text-zinc-500">Walk-forward RMSE</dt>
+                <dd className="font-mono">{fmtNumber(rmse, 6)}</dd>
+              </div>
+            </dl>
+          </section>
         </div>
       </div>
     </main>

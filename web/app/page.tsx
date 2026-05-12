@@ -43,7 +43,7 @@ export default async function Home() {
   const pairs = await loadPairs();
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-12">
+    <main className="mx-auto w-full max-w-3xl px-6 py-12">
       <h1 className="text-2xl font-semibold tracking-tight">FX Fair Value</h1>
       <p className="mt-2 text-sm text-zinc-600">
         Canonical OLS fits per pair. Click through for the full chart.

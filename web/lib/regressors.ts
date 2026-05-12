@@ -24,6 +24,8 @@ export const REGRESSORS: Regressor[] = [
   { id: "us_2y", label: "2Y Treasury yield", currency: "USD", category: "rates" },
   { id: "us_5y", label: "5Y Treasury yield", currency: "USD", category: "rates" },
   { id: "us_10y", label: "10Y Treasury yield", currency: "USD", category: "rates" },
+  { id: "us_5y_2y", label: "5y2y yield spread", currency: "USD", category: "rates" },
+  { id: "us_10y_2y", label: "10y2y yield spread", currency: "USD", category: "rates" },
   { id: "us_cpi_yoy", label: "CPI YoY", currency: "USD", category: "inflation" },
   { id: "us_unemployment", label: "Unemployment", currency: "USD", category: "labor" },
   { id: "us_indprod", label: "Industrial production", currency: "USD", category: "activity" },
@@ -34,6 +36,8 @@ export const REGRESSORS: Regressor[] = [
   { id: "eu_2y", label: "2Y bund yield", currency: "EUR", category: "rates" },
   { id: "eu_5y", label: "5Y bund yield", currency: "EUR", category: "rates" },
   { id: "eu_10y", label: "10Y bund yield", currency: "EUR", category: "rates" },
+  { id: "eu_5y_2y", label: "5y2y yield spread", currency: "EUR", category: "rates" },
+  { id: "eu_10y_2y", label: "10y2y yield spread", currency: "EUR", category: "rates" },
   { id: "eu_cpi_yoy", label: "HICP YoY", currency: "EUR", category: "inflation" },
   { id: "eu_unemployment", label: "Unemployment", currency: "EUR", category: "labor" },
   { id: "eu_indprod", label: "Industrial production", currency: "EUR", category: "activity" },
@@ -44,6 +48,8 @@ export const REGRESSORS: Regressor[] = [
   { id: "ca_2y", label: "2Y GoC yield", currency: "CAD", category: "rates" },
   { id: "ca_5y", label: "5Y GoC yield", currency: "CAD", category: "rates" },
   { id: "ca_10y", label: "10Y GoC yield", currency: "CAD", category: "rates" },
+  { id: "ca_5y_2y", label: "5y2y yield spread", currency: "CAD", category: "rates" },
+  { id: "ca_10y_2y", label: "10y2y yield spread", currency: "CAD", category: "rates" },
   { id: "ca_cpi_yoy", label: "CPI YoY", currency: "CAD", category: "inflation" },
   { id: "ca_unemployment", label: "Unemployment", currency: "CAD", category: "labor" },
   { id: "ca_m2", label: "M2 money supply", currency: "CAD", category: "money" },
@@ -53,6 +59,8 @@ export const REGRESSORS: Regressor[] = [
   { id: "se_2y", label: "2Y SGB yield", currency: "SEK", category: "rates" },
   { id: "se_5y", label: "5Y SGB yield", currency: "SEK", category: "rates" },
   { id: "se_10y", label: "10Y SGB yield", currency: "SEK", category: "rates" },
+  { id: "se_5y_2y", label: "5y2y yield spread", currency: "SEK", category: "rates" },
+  { id: "se_10y_2y", label: "10y2y yield spread", currency: "SEK", category: "rates" },
   { id: "se_cpi_yoy", label: "CPI YoY", currency: "SEK", category: "inflation" },
   { id: "se_unemployment", label: "Unemployment", currency: "SEK", category: "labor" },
   { id: "se_indprod", label: "Industrial production", currency: "SEK", category: "activity" },
@@ -61,16 +69,35 @@ export const REGRESSORS: Regressor[] = [
   { id: "wti_oil", label: "WTI crude oil", currency: "cross", category: "fx" },
   { id: "vix", label: "VIX", currency: "cross", category: "fx" },
   { id: "bcpi", label: "BoC commodity index", currency: "cross", category: "fx" },
-  { id: "reer_usd", label: "REER USD", currency: "cross", category: "fx" },
-  { id: "reer_eur", label: "REER EUR", currency: "cross", category: "fx" },
-  { id: "reer_cad", label: "REER CAD", currency: "cross", category: "fx" },
-  { id: "reer_sek", label: "REER SEK", currency: "cross", category: "fx" },
+  // REER series (reer_usd / _eur / _cad / _sek) remain in macro_indicators
+  // but are intentionally not exposed as user-selectable regressors yet —
+  // wire them back in once we've validated their behavior in the model.
 ];
 
 const BY_ID = new Map(REGRESSORS.map((r) => [r.id, r]));
 
 export function regressorById(id: string): Regressor | undefined {
   return BY_ID.get(id);
+}
+
+// Synthetic regressor IDs not present in macro_indicators — computed as
+// (long_leg - short_leg). Mirrors _SPREAD_LEGS in python/ml/runner.py;
+// both sides must agree on the definition.
+export const SPREAD_LEGS: Record<string, readonly [string, string]> =
+  Object.fromEntries(
+    (["us", "eu", "ca", "se"] as const).flatMap((ccy) =>
+      ([
+        ["5y", "2y"],
+        ["10y", "2y"],
+      ] as const).map(([long, short]) => [
+        `${ccy}_${long}_${short}`,
+        [`${ccy}_${long}`, `${ccy}_${short}`] as readonly [string, string],
+      ]),
+    ),
+  );
+
+export function isSpread(id: string): boolean {
+  return id in SPREAD_LEGS;
 }
 
 const BASE_AND_QUOTE_RE = /^([A-Z]{3})([A-Z]{3})$/;
@@ -89,6 +116,9 @@ export function regressorsForPair(pair: string): Regressor[] {
   return REGRESSORS.filter((r) => wanted.has(r.currency));
 }
 
+// Per-currency variables sort by this category order so rates come before
+// labor stats etc within a single "{CCY} variables" block. The category is
+// no longer rendered as a sub-heading — see groupRegressorsForPair.
 const CATEGORY_ORDER: RegressorCategory[] = [
   "rates",
   "inflation",
@@ -98,14 +128,9 @@ const CATEGORY_ORDER: RegressorCategory[] = [
   "fx",
 ];
 
-const CATEGORY_LABEL: Record<RegressorCategory, string> = {
-  rates: "Rates",
-  inflation: "Inflation",
-  labor: "Labor",
-  activity: "Activity",
-  money: "Money",
-  fx: "Cross-currency",
-};
+const CATEGORY_RANK: Record<RegressorCategory, number> = Object.fromEntries(
+  CATEGORY_ORDER.map((c, i) => [c, i]),
+) as Record<RegressorCategory, number>;
 
 export type RegressorGroup = {
   heading: string;
@@ -113,23 +138,30 @@ export type RegressorGroup = {
 };
 
 /**
- * Group the pair's relevant regressors for sidebar display. Per-currency
- * first (base then quote), each split by category; cross-currency last.
+ * Group the pair's relevant regressors for sidebar display. Three groups
+ * only: base currency, quote currency, then global (cross-currency).
+ * Within each group, items are ordered by category (rates → inflation →
+ * labor → ...); ties keep their REGRESSORS-array order so e.g. yields run
+ * 2Y → 5Y → 10Y rather than alphabetical.
  */
 export function groupRegressorsForPair(pair: string): RegressorGroup[] {
   const match = pair.toUpperCase().match(BASE_AND_QUOTE_RE);
   if (!match) return [];
   const [, base, quote] = match;
+  const sortStable = (regs: Regressor[]) =>
+    regs
+      .map((r, i) => ({ r, i }))
+      .sort((a, b) => {
+        const d = CATEGORY_RANK[a.r.category] - CATEGORY_RANK[b.r.category];
+        return d !== 0 ? d : a.i - b.i;
+      })
+      .map(({ r }) => r);
   const groups: RegressorGroup[] = [];
   for (const ccy of [base, quote] as Currency[]) {
-    for (const cat of CATEGORY_ORDER) {
-      const regs = REGRESSORS.filter((r) => r.currency === ccy && r.category === cat);
-      if (regs.length > 0) {
-        groups.push({ heading: `${ccy} ${CATEGORY_LABEL[cat].toLowerCase()}`, regressors: regs });
-      }
-    }
+    const regs = sortStable(REGRESSORS.filter((r) => r.currency === ccy));
+    if (regs.length > 0) groups.push({ heading: `${ccy} variables`, regressors: regs });
   }
-  const cross = REGRESSORS.filter((r) => r.currency === "cross");
-  if (cross.length > 0) groups.push({ heading: "Cross-currency", regressors: cross });
+  const cross = sortStable(REGRESSORS.filter((r) => r.currency === "cross"));
+  if (cross.length > 0) groups.push({ heading: "Global variables", regressors: cross });
   return groups;
 }
