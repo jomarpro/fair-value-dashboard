@@ -112,7 +112,67 @@ Wire to GitHub Actions `.github/workflows/scrape.yml`. Monthly cadence is enough
 
 **Done when:** picking a new (model, inputs) combo shows streamed AI commentary tied to the actual diagnostics.
 
-## Phase 7 — Polish (ongoing)
+## Phase 7 — Hosting & first share (1–2 days)
+
+**Goal:** A public URL someone can open and click around. Path B from the design discussion — full interactive, not a read-only snapshot.
+
+The stack target is the same one in `CLAUDE.md`: Vercel for the Next.js app, Vercel Python Functions for the FastAPI service (single platform, free hobby tier), Supabase prod for data. The dashboard itself is free to view; the only paid endpoint is `/api/explanation` (Anthropic), which is what we rate-limit.
+
+### 7a — Deploy the Next.js app to Vercel
+
+- Create a Vercel project, root directory `web/`, pointed at this repo on `main`.
+- Project env vars:
+  - `DATABASE_URL` — prod Supabase connection string (the one already in GH Actions secrets)
+  - `FASTAPI_URL` — placeholder until 7b lands; can default to the production Python URL once known
+- Trigger a deploy; visiting `https://<project>.vercel.app/EURUSD` should render the canonical chart against prod data.
+
+**Done when:** the public URL renders all 6 pair pages with their canonical fits and the index lists them.
+
+### 7b — Deploy the FastAPI service to Vercel Python Functions
+
+- Restructure `python/` for Vercel: a single entry point (`python/api/index.py` or `vercel.json` rewrite) that exposes the existing `FastAPI` app via the `@vercel/python` runtime.
+- Create a separate Vercel project for it, root directory `python/`.
+- Project env vars: `DATABASE_URL` (prod), `ANTHROPIC_API_KEY`.
+- Wire `FASTAPI_URL` in the web project to this Python deployment's URL.
+- Smoke: POST `/fit` and `/explanation` against the live URL.
+
+**Done when:** picking a never-fit regressor combo on the public dashboard returns a fresh fit (cache miss path works end-to-end); clicking "Generate AI commentary" returns a real explanation.
+
+### 7c — Rate-limit the LLM endpoint
+
+The fit + chart paths are free per click; only `/api/explanation/[hash]` spends real money. Limit it specifically.
+
+- Provision Upstash Redis (free tier — 10k commands/day is plenty).
+- Vercel middleware (or inline check in the route handler) that limits the explanation endpoint to e.g. 20 calls per hour per IP, plus a small global daily cap (e.g. 200 calls/day) as a circuit breaker.
+- Over-limit returns 429 with a friendly detail message; the button surfaces it.
+
+**Done when:** 21 rapid POSTs to `/api/explanation/[hash]` from one IP return 20 successes + 1 × 429.
+
+### 7d — Backfill canonical commentary
+
+So first-load pages show commentary without anyone clicking the button.
+
+- Either a one-shot CLI run against prod (`python -m ml.explain --inputs-hash <h> --persist` for each canonical fit's hash), or
+- A new GH Actions workflow `fit-canonical-explain.yml` that runs after `fit-canonical` and backfills explanations for the latest canonical hashes. Needs `ANTHROPIC_API_KEY` added to GH Actions secrets.
+
+**Done when:** visiting `/EURUSD` (no params) shows the commentary panel populated, not the "Generate AI commentary" button.
+
+### 7e — Public smoke pass
+
+- Open the URL from a fresh browser / incognito.
+- Verify each pair's chart, sidebar interactions, and on-demand commentary.
+- Hit the explanation endpoint 25× in a minute to confirm rate-limit fires.
+- Check Anthropic + Vercel usage dashboards.
+
+**Done when:** I'm willing to send the URL to a friend.
+
+### Anti-goals for Phase 7
+
+- Custom domain, account login (Supabase Auth), or analytics — keep the surface small.
+- Always-warm Python host (Fly / Cloud Run) — Vercel cold-start is tolerable for the first call; revisit only if it actually annoys viewers.
+- Streaming AI commentary — separate polish item.
+
+## Phase 8 — Polish (ongoing)
 
 In rough priority order:
 
@@ -121,6 +181,7 @@ In rough priority order:
 - Per-variable response curves for GAM (chartable `f₁(x₁), f₂(x₂), …`)
 - Markov-switching model with chartable state probabilities
 - Conformal prediction (`mapie`) wrapper applied uniformly across models
+- Streaming AI commentary (token-by-token, replaces the current button → spinner → refresh cycle)
 - `pg_cron` job to sweep `analysis_cache` and very old non-canonical fits
 - Nightly batch job that fits the ~200 canonical specs (`python -m python.ml.run_canonical_all`)
 - Auth (Supabase Auth) when there's more than one user
@@ -141,7 +202,7 @@ feat(scraper): FRED scraper covering USD policy rate, CPI, unemployment, bond yi
 - WebSocket streaming
 - Real-time price ticks
 - Trading / order routing
-- Multiple model comparison side-by-side (defer to Phase 8+)
+- Multiple model comparison side-by-side (defer to Phase 8+ polish)
 
 ## Decision triggers
 
