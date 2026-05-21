@@ -11,6 +11,7 @@ import {
 import { type ProjectedPrice, projectPath } from "@/lib/fairValue";
 import { AiCommentary } from "@/components/AiCommentary";
 import { FairValueChart } from "@/components/FairValueChart";
+import { PairSwitcher } from "@/components/PairSwitcher";
 import { Sidebar } from "@/components/Sidebar";
 import { RangeSelector } from "@/components/RangeSelector";
 import { loadExplanation } from "@/lib/explanation";
@@ -26,11 +27,11 @@ type IndicatorRow = {
   value: string;
 };
 
-async function loadActivePairs(): Promise<Set<string>> {
+async function loadActivePairs(): Promise<string[]> {
   const { rows } = await pool.query<{ pair: string }>(
-    "SELECT pair FROM fx_pairs WHERE is_active = true",
+    "SELECT pair FROM fx_pairs WHERE is_active = true ORDER BY pair",
   );
-  return new Set(rows.map((r) => r.pair));
+  return rows.map((r) => r.pair);
 }
 
 async function loadCanonicalFit(pair: string): Promise<FitRow | null> {
@@ -200,8 +201,8 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
   const sp = await props.searchParams;
   const pair = rawPair.toUpperCase();
 
-  const active = await loadActivePairs();
-  if (!active.has(pair)) notFound();
+  const activePairs = await loadActivePairs();
+  if (!activePairs.includes(pair)) notFound();
 
   const regressorsParam = parseRegressorsParam(sp.regressors);
   const windowParam = parseWindowParam(sp.window);
@@ -255,19 +256,24 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
   );
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-8 py-10">
-      <header className="mb-6 flex items-baseline justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          <Link href="/" className="text-zinc-400 hover:text-zinc-600">
+    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 sm:py-10">
+      <header className="mb-6 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <h1 className="flex flex-wrap items-baseline gap-x-2 text-2xl font-semibold tracking-tight">
+          <Link
+            href="/"
+            className="text-zinc-400 hover:text-zinc-600"
+            aria-label="Back to index"
+          >
             ←
-          </Link>{" "}
-          {pair.slice(0, 3)}/{pair.slice(3)} Fair Value Model
+          </Link>
+          <PairSwitcher current={pair} pairs={activePairs} />
+          <span>Fair Value Model</span>
         </h1>
         <span className="text-xs uppercase tracking-wide text-zinc-400">
           {cacheLabel}
         </span>
       </header>
-      <div className="flex gap-10">
+      <div className="flex flex-col gap-6 md:flex-row md:gap-10">
         <Sidebar
           pair={pair}
           selectedRegressors={fit.regressors}
