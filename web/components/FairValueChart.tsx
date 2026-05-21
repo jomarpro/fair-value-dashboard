@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
   Area,
   CartesianGrid,
@@ -11,6 +12,11 @@ import {
   YAxis,
 } from "recharts";
 import type { ProjectedPrice } from "@/lib/fairValue";
+
+// Tailwind's `md` breakpoint default (768px). Width below this counts as
+// "mobile" for chart-prop tuning: the y-axis needs less reserved width and
+// 2-decimal ticks save horizontal space on narrow viewports.
+const MOBILE_MQ = "(max-width: 767px)";
 
 type Props = {
   data: ProjectedPrice[];
@@ -24,13 +30,30 @@ type Row = {
   band: [number, number];
 };
 
-function formatPrice(v: number | string | null | undefined): string {
+function formatPrice(v: number | string | null | undefined, digits = 4): string {
   if (v == null || v === "") return "—";
   const n = typeof v === "string" ? Number(v) : v;
-  return Number.isFinite(n) ? n.toFixed(4) : "—";
+  return Number.isFinite(n) ? n.toFixed(digits) : "—";
+}
+
+function useIsMobile(): boolean {
+  // Server-render and first paint use the desktop layout (isMobile=false) to
+  // avoid an awkward flash; matchMedia kicks in on mount and updates on
+  // viewport resize.
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(MOBILE_MQ);
+    setIsMobile(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return isMobile;
 }
 
 export function FairValueChart({ data, pair }: Props) {
+  const isMobile = useIsMobile();
+
   if (data.length === 0) {
     return (
       <div className="rounded-md border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500">
@@ -58,7 +81,7 @@ export function FairValueChart({ data, pair }: Props) {
 
   return (
     <div className="w-full">
-      <div className="h-[600px] w-full">
+      <div className="aspect-[3/2] min-h-[300px] w-full md:aspect-auto md:h-[600px]">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={rows} margin={{ top: 10, right: 24, bottom: 10, left: 8 }}>
             <CartesianGrid stroke="#e5e7eb" strokeDasharray="3 3" />
@@ -66,8 +89,8 @@ export function FairValueChart({ data, pair }: Props) {
             <YAxis
               tick={{ fontSize: 12 }}
               domain={["auto", "auto"]}
-              tickFormatter={(v) => formatPrice(v as number)}
-              width={72}
+              tickFormatter={(v) => formatPrice(v as number, isMobile ? 2 : 4)}
+              width={isMobile ? 44 : 72}
             />
             <Tooltip
               formatter={(value, name) => {

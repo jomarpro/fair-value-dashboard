@@ -55,7 +55,7 @@ export function Sidebar({ pair, selectedRegressors, fitWindowY }: Props) {
   const setWindow = (w: number) => navigate(selectedRegressors, w);
 
   return (
-    <aside className="w-52 shrink-0 space-y-6 text-sm">
+    <aside className="w-full shrink-0 space-y-6 text-sm md:w-52">
       <section>
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
           Fit window
@@ -94,7 +94,7 @@ export function Sidebar({ pair, selectedRegressors, fitWindowY }: Props) {
           Regressors{" "}
           <span className="font-normal text-zinc-400">({selected.size})</span>
         </h2>
-        <div className="space-y-4">
+        <div className="max-h-72 space-y-4 overflow-y-auto rounded-md border border-zinc-200 p-3 md:max-h-none md:border-0 md:p-0">
           {groups.map((g) => (
             <div key={g.heading}>
               <div className="mb-1 text-xs font-medium text-zinc-600">
