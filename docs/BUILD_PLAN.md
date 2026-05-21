@@ -138,15 +138,11 @@ The stack target is the same one in `CLAUDE.md`: Vercel for the Next.js app, Ver
 
 **Done when:** picking a never-fit regressor combo on the public dashboard returns a fresh fit (cache miss path works end-to-end); clicking "Generate AI commentary" returns a real explanation.
 
-### 7c — Rate-limit the LLM endpoint
+### 7c — Rate-limit the LLM endpoint (deferred, see Phase 8)
 
-The fit + chart paths are free per click; only `/api/explanation/[hash]` spends real money. Limit it specifically.
+**Status:** Deferred. Using a monthly hard cap on Anthropic itself (console → Plans & Billing → Usage limits) as the interim safeguard while the demo is link-shared to a small audience. That eliminates the unbounded-bill risk without infrastructure work; the trade-off is that one abusive viewer can still burn the cap in a few hours and lock everyone out until next month.
 
-- Provision Upstash Redis (free tier — 10k commands/day is plenty).
-- Vercel middleware (or inline check in the route handler) that limits the explanation endpoint to e.g. 20 calls per hour per IP, plus a small global daily cap (e.g. 200 calls/day) as a circuit breaker.
-- Over-limit returns 429 with a friendly detail message; the button surfaces it.
-
-**Done when:** 21 rapid POSTs to `/api/explanation/[hash]` from one IP return 20 successes + 1 × 429.
+Per-IP rate-limiting via Upstash Redis is captured as a Phase 8 polish item — the right move before any wide / public link-sharing.
 
 ### 7d — Backfill canonical commentary
 
@@ -161,8 +157,7 @@ So first-load pages show commentary without anyone clicking the button.
 
 - Open the URL from a fresh browser / incognito.
 - Verify each pair's chart, sidebar interactions, and on-demand commentary.
-- Hit the explanation endpoint 25× in a minute to confirm rate-limit fires.
-- Check Anthropic + Vercel usage dashboards.
+- Check Anthropic + Vercel usage dashboards; confirm the Anthropic monthly hard cap is set.
 
 **Done when:** I'm willing to send the URL to a friend.
 
@@ -176,6 +171,7 @@ So first-load pages show commentary without anyone clicking the button.
 
 In rough priority order:
 
+- **Rate-limit `/api/explanation/[hash]`** (deferred from 7c). Provision Upstash Redis from Vercel Marketplace (free tier — 10k commands/day), install `@upstash/ratelimit` + `@upstash/redis` in `web/`, add a per-IP sliding-window check at the top of the route handler. Suggested limits: 5 calls/hour/IP, 20 calls/day/IP, 200 calls/day global circuit breaker — caps worst-case daily Anthropic spend around $1. Surface 429 in `GenerateCommentaryButton` with a "try again in N minutes" message. Required before wide / public link-sharing (CV, social, etc.) — Anthropic's monthly hard cap is the interim stopgap.
 - LightGBM as a third model option, with SHAP feature contributions in `top_shap`
 - Walk-forward RMSE strip in the UI ("vs OLS baseline: -12%")
 - Per-variable response curves for GAM (chartable `f₁(x₁), f₂(x₂), …`)
