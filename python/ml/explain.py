@@ -279,13 +279,64 @@ def generate_and_persist_if_missing(
     return result
 
 
+def backfill_canonical_explanations(
+    conn: psycopg.Connection,
+    *,
+    llm_model: str = DEFAULT_LLM_MODEL,
+) -> tuple[int, int]:
+    """Generate commentary for every canonical fit that doesn't have one yet.
+
+    Used by the nightly GH Actions workflow that runs after fit-canonical:
+    new data lands → new inputs_hash → no explanation row → this CLI fills
+    it in so the public dashboard shows the commentary panel on first load
+    instead of a "Generate AI commentary" button.
+
+    Returns (generated, skipped). Each generation is ~$0.005 on Sonnet.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT f.inputs_hash, f.pair "
+            "FROM fx_fair_value_fits f "
+            "LEFT JOIN model_explanations e ON e.inputs_hash = f.inputs_hash "
+            "WHERE f.is_canonical = true AND e.inputs_hash IS NULL "
+            "ORDER BY f.pair"
+        )
+        rows = cur.fetchall()
+
+    if not rows:
+        logger.info("nothing to backfill; all canonical fits have explanations")
+        return 0, 0
+
+    logger.info("backfilling %d canonical explanation(s)", len(rows))
+    generated = 0
+    skipped = 0
+    for inputs_hash, pair in rows:
+        try:
+            result = generate_and_persist_if_missing(conn, inputs_hash, llm_model=llm_model)
+            if result is None:
+                skipped += 1
+                continue
+            generated += 1
+            logger.info("backfilled %s (%s)", pair, inputs_hash[:12])
+        except Exception as e:  # noqa: BLE001 — one failure shouldn't kill the batch
+            skipped += 1
+            logger.warning("backfill failed for %s (%s): %s", pair, inputs_hash[:12], e)
+    return generated, skipped
+
+
 if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    parser = argparse.ArgumentParser(description="Generate an explanation for a fit.")
-    parser.add_argument("--inputs-hash", required=True, help="fit's inputs_hash")
+    parser = argparse.ArgumentParser(description="Generate LLM explanations for fits.")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--inputs-hash", help="single fit's inputs_hash to explain")
+    group.add_argument(
+        "--backfill-canonical",
+        action="store_true",
+        help="generate commentary for every canonical fit missing one (nightly mode)",
+    )
     parser.add_argument(
         "--llm-model",
         default=DEFAULT_LLM_MODEL,
@@ -294,12 +345,19 @@ if __name__ == "__main__":
     parser.add_argument(
         "--persist",
         action="store_true",
-        help="upsert the result into model_explanations",
+        help="upsert the single-fit result (ignored in --backfill-canonical)",
     )
     args = parser.parse_args()
 
     conn = get_conn()
     try:
+        if args.backfill_canonical:
+            generated, skipped = backfill_canonical_explanations(
+                conn, llm_model=args.llm_model
+            )
+            logger.info("done: %d generated, %d skipped", generated, skipped)
+            sys.exit(0)
+
         result = generate(conn, args.inputs_hash, llm_model=args.llm_model)
         if args.persist:
             upsert_explanation(conn, result)

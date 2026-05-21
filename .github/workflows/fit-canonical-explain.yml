@@ -1,0 +1,45 @@
+name: fit-canonical-explain
+
+# Backfill LLM commentary for canonical fits that don't have one yet.
+# Runs after fit-canonical completes (so today's fresh hashes are populated
+# before viewers see the dashboard) and on manual dispatch.
+#
+# Each generation is ~$0.005 on Sonnet; most nights only a handful of
+# canonical fits will have new hashes, so the daily spend is well under a
+# cent.
+
+on:
+  workflow_run:
+    workflows: ["fit-canonical"]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: fit-canonical-explain
+  cancel-in-progress: false
+
+jobs:
+  explain:
+    # Only run if fit-canonical succeeded (or this is a manual run).
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: python
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Sync deps
+        run: uv sync --frozen
+
+      - name: Backfill canonical explanations
+        run: uv run python -m ml.explain --backfill-canonical
