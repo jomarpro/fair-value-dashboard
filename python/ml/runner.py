@@ -15,6 +15,8 @@ import numpy as np
 import pandas as pd
 import psycopg
 
+from ml.fit_gam import MODEL_VERSION as GAM_MODEL_VERSION
+from ml.fit_gam import fit_gam
 from ml.fit_ols import MODEL_VERSION as OLS_MODEL_VERSION
 from ml.fit_ols import fit_ols
 from shared.hashing import inputs_hash
@@ -26,6 +28,7 @@ logger = logging.getLogger("ml.runner")
 # Callable takes (y, X) and returns (fit_state, diagnostics).
 _FITTERS: dict[str, tuple[str, Any]] = {
     "ols": (OLS_MODEL_VERSION, fit_ols),
+    "gam": (GAM_MODEL_VERSION, fit_gam),
 }
 
 

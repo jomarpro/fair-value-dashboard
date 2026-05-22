@@ -43,6 +43,7 @@ export type NormalizedSpec = {
 // route handler's cache lookup queries the right rows.
 const MODEL_VERSIONS: Record<string, string> = {
   ols: "ols-v1",
+  gam: "gam-v1",
 };
 
 const SUPPORTED_MODEL_KINDS = Object.keys(MODEL_VERSIONS);

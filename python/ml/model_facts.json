@@ -1,5 +1,5 @@
 {
-  "facts_version": "1",
+  "facts_version": "2",
   "models": {
     "ols": {
       "name": "Ordinary Least Squares",
@@ -28,6 +28,34 @@
         "OLS on FX log-returns gives a baseline; coefficients are interpretable as 'this regressor moves the next-period log-return by beta'.",
         "Differential regressors (e.g. eu_us_2y, eu_us_cpi_yoy) match UIP and Taylor-rule priors better than individual legs.",
         "Levels of non-stationary series (e.g. CPI index) will produce spurious coefficients; prefer YoY changes or differentials."
+      ]
+    },
+    "gam": {
+      "name": "Generalized Additive Model",
+      "family": "additive_splines",
+      "captures": [
+        "smooth_non_linear_relationships",
+        "additive_effects",
+        "per_regressor_response_shape"
+      ],
+      "limitations": [
+        "no_interactions_by_default",
+        "no_regime_switching",
+        "smoothing_penalty_can_oversmooth_with_short_series",
+        "spline_extrapolation_unreliable_beyond_training_range"
+      ],
+      "min_sample_suggested": 60,
+      "native_uncertainty": true,
+      "uncertainty_method": "term_wise_stderr_summed_with_residual_variance",
+      "diagnostics_to_inspect": [
+        "r_squared",
+        "walk_forward_rmse",
+        "edof"
+      ],
+      "fx_modeling_notes": [
+        "GAM fits a smooth f_i(x_i) per regressor and sums them — the model picks up non-linear shapes (e.g. asymmetric response of FX to rate-differential moves) that OLS forces into a single slope.",
+        "Effective degrees of freedom (edof) close to the number of regressors means the splines are nearly linear; higher edof signals real curvature.",
+        "On ~120 monthly observations the smoothing penalty is intentionally aggressive — interpret per-feature curves as shapes, not point predictions, near the edges of the training data."
       ]
     }
   }

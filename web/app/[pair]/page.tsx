@@ -132,6 +132,16 @@ function parseWindowParam(value: string | string[] | undefined): number | null {
   return Number.isInteger(n) ? n : null;
 }
 
+const SUPPORTED_MODEL_KINDS_UI = ["ols", "gam"] as const;
+type ModelKindUI = (typeof SUPPORTED_MODEL_KINDS_UI)[number];
+
+function parseModelParam(value: string | string[] | undefined): ModelKindUI | null {
+  if (typeof value !== "string") return null;
+  return (SUPPORTED_MODEL_KINDS_UI as readonly string[]).includes(value)
+    ? (value as ModelKindUI)
+    : null;
+}
+
 function parseRangeParam(value: string | string[] | undefined): Range {
   if (typeof value !== "string") return DEFAULT_RANGE;
   return (RANGE_CHOICES as readonly string[]).includes(value)
@@ -166,8 +176,9 @@ async function resolveFit(
   pair: string,
   regressorsParam: string[],
   windowParam: number | null,
+  modelParam: ModelKindUI | null,
 ): Promise<Resolved> {
-  if (regressorsParam.length === 0) {
+  if (regressorsParam.length === 0 && modelParam === null) {
     const fit = await loadCanonicalFit(pair);
     if (!fit) return { kind: "error", message: "no canonical fit yet" };
     return { kind: "canonical", fit };
@@ -178,6 +189,7 @@ async function resolveFit(
       pair,
       regressors: regressorsParam,
       fit_window_y: windowParam ?? undefined,
+      model_kind: modelParam ?? undefined,
     });
   } catch (e) {
     return {
@@ -206,9 +218,10 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
 
   const regressorsParam = parseRegressorsParam(sp.regressors);
   const windowParam = parseWindowParam(sp.window);
+  const modelParam = parseModelParam(sp.model);
   const range = parseRangeParam(sp.range);
 
-  const resolved = await resolveFit(pair, regressorsParam, windowParam);
+  const resolved = await resolveFit(pair, regressorsParam, windowParam, modelParam);
 
   if (resolved.kind === "error") {
     return (
@@ -278,6 +291,7 @@ export default async function PairPage(props: PageProps<"/[pair]">) {
           pair={pair}
           selectedRegressors={fit.regressors}
           fitWindowY={fit.fit_window_y}
+          modelKind={fit.model_kind}
         />
         <div className="min-w-0 flex-1">
           <div className="mb-3 flex justify-end">

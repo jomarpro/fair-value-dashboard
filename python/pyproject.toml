@@ -12,6 +12,7 @@ dependencies = [
     "fredapi>=0.5",
     "statsmodels>=0.14.6",
     "scikit-learn>=1.8.0",
+    "pygam>=0.9.1",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "anthropic>=0.39",
